@@ -102,20 +102,20 @@ BR_MAP_ID = 1
 TEAM_MODE = True
 TEAM_SIZE = 4
 TEAM_BOTS = 4
-START_MATCH_INTERVAL = 0.05
-NEW_MATCH_DELAY = 0.01
+START_MATCH_INTERVAL = 0.15
+NEW_MATCH_DELAY = 0.02
 MAX_MATCH_DURATION = 1500
-MATCH_IDLE_TIMEOUT = 18.0
+MATCH_IDLE_TIMEOUT = 30.0
 
-TEAM_PEER_WAIT_TIMEOUT = 4.0
-TEAM_CREATE_WAIT = 0.08
-TEAM_INVITE_CYCLE_WAIT = 0.08
-TEAM_INVITE_MAX_TIME = 12.0
-TEAM_HEARTBEAT_INTERVAL = 0.5
+TEAM_PEER_WAIT_TIMEOUT = 10.0
+TEAM_CREATE_WAIT = 0.2
+TEAM_INVITE_CYCLE_WAIT = 0.2
+TEAM_INVITE_MAX_TIME = 30.0
+TEAM_HEARTBEAT_INTERVAL = 0.8
 TEAM_IDLE_ITERS_TEAM = 120
-TEAM_MEMBER_START_DELAY = 0.05
-TEAM_FINAL_WAIT = 0.05
-TEAM_READY_DELAY = 0.05
+TEAM_MEMBER_START_DELAY = 0.15
+TEAM_FINAL_WAIT = 0.1
+TEAM_READY_DELAY = 0.1
 
 # AES & Keystreams
 AES_KEY = bytes([89, 103, 38, 116, 99, 37, 68, 69, 117, 104, 54, 37, 90, 99, 94, 56])
@@ -372,25 +372,6 @@ bot_state = BotState()
 
 import br_engine
 br_engine.set_bot_state(bot_state)
-# Fast Match Start Tuning for br_engine
-for _attr, _val in (
-    ("START_MATCH_INTERVAL", 0.05),
-    ("NEW_MATCH_DELAY", 0.01),
-    ("MATCH_IDLE_TIMEOUT", 18.0),
-    ("MATCH_SEARCH_TIMEOUT", 25.0),
-    ("TEAM_PEER_WAIT_TIMEOUT", 4.0),
-    ("TEAM_CREATE_WAIT", 0.08),
-    ("TEAM_INVITE_CYCLE_WAIT", 0.08),
-    ("TEAM_READY_DELAY", 0.05),
-    ("TEAM_MEMBER_START_DELAY", 0.05),
-    ("TEAM_FINAL_WAIT", 0.05),
-    ("MAX_CONCURRENT_MATCHES", 0),
-):
-    if hasattr(br_engine, _attr):
-        try:
-            setattr(br_engine, _attr, _val)
-        except Exception:
-            pass
 
 
 # ==================== GLORY PERSISTENCE ====================
@@ -1437,10 +1418,10 @@ async def play_game(server_ip_port: str, thunder: str, sharma: str, udp_key: str
 
         bot_state.log(f"[MATCH #{match_index}] UDP Handshake -> {server_ip_port} (DNS: {rip})", "info")
 
-        # Deliver thunder (CMD 447) and sharma (CMD 448) fast
-        await asyncio.sleep(0.1)
+        # Deliver thunder (CMD 447) and sharma (CMD 448)
+        await asyncio.sleep(0.3)
         await loop.sock_sendto(sock, bytes.fromhex(thunder), (rip, port))
-        await asyncio.sleep(0.08)
+        await asyncio.sleep(0.2)
         await loop.sock_sendto(sock, bytes.fromhex(sharma), (rip, port))
         bot_state.log(f"[MATCH #{match_index}] Startup Packets Delivered", "success")
 
@@ -1953,16 +1934,16 @@ async def run_account_worker(account_data: dict, auth_uid: str, region_override:
                     pass
                 await asyncio.sleep(0.02)
 
-            # Fast loop sending ready and match start
+            # Loop sending ready and match start without spamming active search
             last_start_at = 0.0
             while not bot_state.is_paused(uid_str):
-                if (time.time() - last_start_at) >= 3.0:
+                if (time.time() - last_start_at) >= 12.0:
                     try:
                         rdy = ready_for_game(int(account_id), key, iv, region=region)
                         if not writer.is_closing():
                             writer.write(rdy)
                             await writer.drain()
-                        await asyncio.sleep(0.05)
+                        await asyncio.sleep(0.15)
                         # Start BR Match
                         sm = CGU_start_match(int(account_id), key, iv, region=region)
                         if not writer.is_closing():
@@ -1972,7 +1953,7 @@ async def run_account_worker(account_data: dict, auth_uid: str, region_override:
                             bot_state.log(f"[TEAM {group_id}] BR Match Search Started by Leader {uid_str}", "info")
                     except Exception:
                         pass
-                await asyncio.sleep(0.15)
+                await asyncio.sleep(0.5)
 
         except asyncio.CancelledError:
             pass
@@ -2850,7 +2831,7 @@ async def api_register(request):
     users[u] = {
         "password": _hash_password(p),
         "is_admin": False,
-        "credits": 10,
+        "credits": 20,
         "guilds": [],
         "created": time.time(),
     }
