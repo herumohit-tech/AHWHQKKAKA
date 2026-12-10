@@ -1,7 +1,14 @@
-aiohttp>=3.9.0
-httpx>=0.25.0
-pycryptodome>=3.20.0
-protobuf-decoder>=0.4.0
-protobuf>=3.20.0
-urllib3>=2.0.0
-uvloop>=0.19.0
+aiohttp
+httpx
+requests
+urllib3
+pycryptodome
+protobuf
+protobuf-decoder
+google-play-scraper
+uvloop; sys_platform != "win32"
+```[span_0](start_span)[span_0](end_span)[span_1](start_span)[span_1](end_span)[span_2](start_span)[span_2](end_span)[span_3](start_span)[span_3](end_span)
+
+**Install karne ka command:**
+```bash
+pip install -r requirements.txt
