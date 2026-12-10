@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#050811">
+<title>STAR GLORY — Automated Guild Glory & Bot Control</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Orbitron:wght@700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
+<style>
+:root{
+  --bg:#050811;--s1:#0b1120;--s2:#10182b;--s3:#16223d;
+  --line:rgba(0,200,255,.14);--line2:rgba(0,200,255,.26);
+  --blue:#00c8ff;--blue2:#38bdf8;--indigo:#3b82f6;--red:#ff5c77;
+  --text:#f0f6ff;--dim:#94a3b8;--muted:#64748b;
+}
+*{box-sizing:border-box;margin:0;padding:0;font-family:Inter,sans-serif;-webkit-tap-highlight-color:transparent}
+html{scroll-behavior:smooth;color-scheme:dark;font-size:13px}
+body{
+  min-height:100vh;background:var(--bg);color:var(--text);overflow-x:hidden;
+  background-image:
+    radial-gradient(50rem 28rem at 12% -5%, rgba(0,200,255,.12), transparent 60%),
+    radial-gradient(45rem 28rem at 92% 95%, rgba(59,130,246,.12), transparent 60%),
+    linear-gradient(rgba(0,200,255,.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0,200,255,.025) 1px, transparent 1px);
+  background-size:auto, auto, 32px 32px, 32px 32px;
+}
+
+.nav{position:sticky;top:0;z-index:50;background:rgba(5,8,17,.85);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+.nav-in{max-width:1040px;margin:0 auto;padding:9px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.nav-brand{display:flex;align-items:center;gap:9px;text-decoration:none;color:var(--text)}
+.nav-logo{width:34px;height:34px;border-radius:9px;overflow:hidden;background:#070c18;border:1px solid var(--line2);flex:none}
+.nav-logo img{width:100%;height:100%;object-fit:contain;display:block}
+.nav-title{font-family:Orbitron,sans-serif;font-size:15px;font-weight:900;letter-spacing:1.2px}
+.nav-title span{color:var(--blue)}
+.nav-links{display:flex;align-items:center;gap:14px}
+.nav-links a{color:var(--dim);text-decoration:none;font-size:12px;font-weight:600}
+.nav-links a:hover{color:var(--blue)}
+.nav-cta{padding:7px 13px;border-radius:8px;background:linear-gradient(135deg,var(--blue),var(--indigo));color:#030812;font-weight:800;font-size:11.5px;text-decoration:none}
+
+.hero{max-width:1040px;margin:0 auto;padding:24px 16px 32px;display:grid;grid-template-columns:1.1fr .9fr;gap:24px;align-items:center}
+.badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;background:rgba(0,200,255,.1);border:1px solid var(--line2);color:var(--blue2);font-size:10.5px;font-weight:700;margin-bottom:10px}
+.badge i{width:6px;height:6px;border-radius:50%;background:var(--blue)}
+.hero h1{font-family:Orbitron,sans-serif;font-size:clamp(22px,3.6vw,34px);font-weight:900;line-height:1.18;margin-bottom:10px}
+.hero h1 span{background:linear-gradient(95deg,#fff,var(--blue),var(--indigo));-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero p{color:var(--dim);font-size:13px;line-height:1.55;max-width:480px;margin-bottom:16px}
+.hero-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;max-width:440px;margin-bottom:16px}
+.hstat{padding:10px;border-radius:11px;background:var(--s1);border:1px solid var(--line)}
+.hstat b{display:block;font-family:Orbitron,sans-serif;font-size:15px;color:var(--blue)}
+.hstat span{font-size:10.5px;color:var(--muted);font-weight:600}
+.hero-btns{display:flex;flex-wrap:wrap;gap:8px}
+.btn-sec{display:inline-flex;align-items:center;gap:6px;padding:9px 13px;border-radius:9px;background:var(--s2);border:1px solid var(--line2);color:var(--text);font-size:12px;font-weight:700;text-decoration:none}
+
+.card{width:100%;max-width:360px;justify-self:end;padding:22px 20px;border-radius:16px;background:linear-gradient(155deg,rgba(16,24,43,.94),rgba(9,14,27,.98));border:1px solid var(--line2);box-shadow:0 20px 55px rgba(0,0,0,.7)}
+.logo-row{display:flex;align-items:center;gap:10px;margin-bottom:16px}
+.logo-box{width:40px;height:40px;border-radius:11px;overflow:hidden;background:#060a14;border:1px solid var(--line2);flex:none}
+.logo-box img{display:block;width:100%;height:100%;object-fit:contain}
+.brand-name{font-family:Orbitron,sans-serif;font-size:15px;font-weight:900;letter-spacing:1.2px;color:#fff}
+.brand-sub{color:var(--blue2);font-size:9.5px;letter-spacing:1.4px;text-transform:uppercase;font-weight:700;margin-top:2px}
+.tabs{display:flex;gap:5px;padding:4px;border-radius:10px;background:#060a14;border:1px solid var(--line);margin-bottom:14px}
+.tab{flex:1;padding:8px;border:0;background:transparent;color:var(--dim);font-size:11px;font-weight:800;letter-spacing:1px;border-radius:7px;cursor:pointer;text-transform:uppercase}
+.tab.active{color:#030812;background:linear-gradient(110deg,var(--blue),var(--blue2))}
+.field{position:relative;margin-bottom:10px}
+.field i{position:absolute;left:13px;top:50%;transform:translateY(-50%);color:var(--muted);font-size:12.5px}
+.field input{width:100%;height:40px;padding:0 12px 0 36px;border-radius:10px;border:1px solid var(--line2);background:#060a14;color:#fff;font-size:13px;outline:none}
+.field input:focus{border-color:var(--blue)}
+.btn{width:100%;height:42px;margin-top:6px;border:0;border-radius:10px;cursor:pointer;font-size:12px;font-weight:900;letter-spacing:1.3px;text-transform:uppercase;color:#030812;background:linear-gradient(110deg,var(--blue),var(--indigo))}
+.err{min-height:16px;text-align:center;margin-top:8px;color:var(--red);font-size:11.5px;font-weight:700}
+.foot{margin-top:14px;padding-top:11px;border-top:1px solid var(--line);text-align:center;color:var(--muted);font-size:9.5px;letter-spacing:1.4px;text-transform:uppercase;font-weight:700}
+#confirm-field{display:none}
+
+.section{max-width:1040px;margin:0 auto;padding:16px 16px 40px}
+.sec-head{text-align:center;margin-bottom:18px}
+.sec-head h2{font-family:Orbitron,sans-serif;font-size:18px;font-weight:900;margin-bottom:4px}
+.sec-head p{color:var(--dim);font-size:12.5px}
+.feat-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.feat{padding:16px;border-radius:14px;background:var(--s1);border:1px solid var(--line)}
+.feat-ic{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:rgba(0,200,255,.12);color:var(--blue);font-size:14px;margin-bottom:10px}
+.feat h3{font-size:14px;font-weight:800;margin-bottom:4px}
+.feat p{font-size:12px;color:var(--dim);line-height:1.5}
+.site-footer{border-top:1px solid var(--line);padding:14px;text-align:center;color:var(--muted);font-size:11px}
+
+@media(max-width:860px){
+  .hero{grid-template-columns:1fr;padding-top:18px;gap:18px}
+  .card{justify-self:stretch;max-width:100%}
+  .feat-grid{grid-template-columns:1fr}
+  .nav-links{display:none}
+}
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <div class="nav-in">
+    <a class="nav-brand" href="#">
+      <div class="nav-logo"><img src="../assets/guild-emblem.png" alt="STAR GLORY"></div>
+      <div class="nav-title">STAR<span> GLORY</span></div>
+    </a>
+    <div class="nav-links">
+      <a href="#features">Features</a>
+      <a href="#regions">Regions</a>
+      <a href="/indexer">Live Indexer</a>
+    </div>
+    <a class="nav-cta" href="#auth-box">Sign In</a>
+  </div>
+</header>
+
+<section class="hero">
+  <div>
+    <div class="badge"><i></i>NEXT-GEN GUILD AUTOMATION</div>
+    <h1>Boost Guild Glory with <span>4-Bot Parallel Squads</span></h1>
+    <p>Deploy isolated automated squads across 9 global servers. Track live weekly glory progress, UDP match telemetry, and real-time bot status.</p>
+    <div class="hero-stats">
+      <div class="hstat"><b>9+</b><span>Regions</span></div>
+      <div class="hstat"><b>24/7</b><span>Telemetry</span></div>
+      <div class="hstat"><b>4x</b><span>Parallel</span></div>
+    </div>
+    <div class="hero-btns">
+      <a class="btn-sec" href="#features"><i class="fa-solid fa-bolt" style="color:var(--blue)"></i>Features</a>
+      <a class="btn-sec" href="https://t.me/star_gmr" target="_blank"><i class="fa-brands fa-telegram" style="color:var(--blue)"></i>Telegram</a>
+    </div>
+  </div>
+
+  <div class="card" id="auth-box">
+    <div class="logo-row">
+      <div class="logo-box"><img src="../assets/guild-emblem.png" alt="STAR GLORY"></div>
+      <div>
+        <div class="brand-name">STAR GLORY</div>
+        <div class="brand-sub">Bot Control Panel</div>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" onclick="switchTab('login',this)">Login</button>
+      <button class="tab" onclick="switchTab('register',this)">Sign Up</button>
+    </div>
+
+    <form onsubmit="submitForm(event)">
+      <div class="field"><i class="fa-solid fa-user"></i>
+        <input id="username" type="text" placeholder="Username" autocomplete="off" required>
+      </div>
+      <div class="field"><i class="fa-solid fa-lock"></i>
+        <input id="password" type="password" placeholder="Password" autocomplete="off" required>
+      </div>
+      <div class="field" id="confirm-field"><i class="fa-solid fa-lock"></i>
+        <input id="confirm" type="password" placeholder="Confirm Password" autocomplete="off">
+      </div>
+      <div id="err" class="err"></div>
+      <button class="btn" type="submit" id="submit-btn">
+        <i class="fa-solid fa-right-to-bracket"></i> Sign In
+      </button>
+    </form>
+
+    <div class="foot">STAR BR RANK GLORY SYSTEM</div>
+  </div>
+</section>
+
+<section class="section" id="features">
+  <div class="sec-head">
+    <h2>High-Speed Glory Grinding</h2>
+    <p>Everything you need to manage multiple guild squads</p>
+  </div>
+  <div class="feat-grid">
+    <div class="feat">
+      <div class="feat-ic"><i class="fa-solid fa-server"></i></div>
+      <h3>Isolated 4-Bot Squads</h3>
+      <p>Launch 1 to 4 bots per squad with dedicated tokens, auto-reconnect, and parallel match queues.</p>
+    </div>
+    <div class="feat">
+      <div class="feat-ic"><i class="fa-solid fa-chart-line"></i></div>
+      <h3>Live Weekly Glory Graph</h3>
+      <p>Monitor baseline glory, live weekly gains, and member glory contributions with instant sync.</p>
+    </div>
+    <div class="feat" id="regions">
+      <div class="feat-ic"><i class="fa-solid fa-earth-asia"></i></div>
+      <h3>Multi-Region Support</h3>
+      <p>Instant deployment on BD, IND, ID, ME, PK, VN, TH, BR, and NA servers with squad export.</p>
+    </div>
+  </div>
+</section>
+
+<footer class="site-footer">
+  STAR GLORY © 2026 • Automated Guild Telemetry
+</footer>
+
+<script>
+let mode = "login";
+function switchTab(m, btn){
+    mode = m;
+    document.querySelectorAll(".tab").forEach(t=>t.classList.remove("active"));
+    btn.classList.add("active");
+    document.getElementById("submit-btn").innerHTML = m === "login"
+        ? '<i class="fa-solid fa-right-to-bracket"></i> Sign In'
+        : '<i class="fa-solid fa-user-plus"></i> Create Account';
+    document.getElementById("confirm-field").style.display = m === "register" ? "block" : "none";
+    document.getElementById("err").innerText = "";
+    document.getElementById("confirm").value = "";
+}
+async function submitForm(e){
+    e.preventDefault();
+    const username = document.getElementById("username").value.trim();
+    const password = document.getElementById("password").value;
+    const err = document.getElementById("err");
+    err.innerText = "";
+    if(mode === "register"){
+        if(password !== document.getElementById("confirm").value){ err.innerText = "Password doesn't match!"; return; }
+    }
+    try{
+        const r = await fetch("/api/auth/" + mode, {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({username, password})});
+        const d = await r.json();
+        if(d.ok){
+            if(mode === "register"){
+                const r2 = await fetch("/api/auth/login", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({username, password})});
+                const d2 = await r2.json();
+                if(d2.ok){ location.href = "/dashboard"; return; }
+            } else { location.href = "/dashboard"; return; }
+        }
+        err.innerText = d.error || "Failed";
+    }catch(ex){ err.innerText = "Network error"; }
+}
+</script>
+</body>
+</html>
