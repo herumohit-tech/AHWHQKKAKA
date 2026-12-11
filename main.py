@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-#  CGU BR RANK GLORY — Master Web System & Core Automation
-#  Brand: CGU | Mode: Battle Royale (BR Rank Glory) | Architecture: AIOHTTP Web
+#  STAR BR RANK GLORY — Master Web System & Core Automation
+#  Brand: STAR | Mode: Battle Royale (BR Rank Glory) | Architecture: AIOHTTP Web
 # ==============================================================================
 
 import asyncio
@@ -93,7 +93,7 @@ os.makedirs(TEMPLATES_DIR, exist_ok=True)
 os.makedirs(ASSETS_DIR, exist_ok=True)
 
 TOKEN_CACHE_TTL = 21600
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "STAR67")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "starzzff08")
 
 # Battle Royale Configuration (Strictly BR Mode)
 BR_MODE_ID = 1
@@ -103,7 +103,7 @@ TEAM_MODE = True
 TEAM_SIZE = 4
 TEAM_BOTS = 4
 START_MATCH_INTERVAL = 0.15
-NEW_MATCH_DELAY = 0.02
+NEW_MATCH_DELAY = 0.05
 MAX_MATCH_DURATION = 1500
 MATCH_IDLE_TIMEOUT = 30.0
 
@@ -179,19 +179,19 @@ def print_colored(text: str, color: str = Colors.WHITE):
 
 
 def print_success(text: str):
-    print_colored(f"[CGU OK] {text}", Colors.GREEN)
+    print_colored(f"[STAR OK] {text}", Colors.GREEN)
 
 
 def print_error(text: str):
-    print_colored(f"[CGU ERR] {text}", Colors.RED)
+    print_colored(f"[STAR ERR] {text}", Colors.RED)
 
 
 def print_warning(text: str):
-    print_colored(f"[CGU WARN] {text}", Colors.YELLOW)
+    print_colored(f"[STAR WARN] {text}", Colors.YELLOW)
 
 
 def print_info(text: str):
-    print_colored(f"[CGU INFO] {text}", Colors.CYAN)
+    print_colored(f"[STAR INFO] {text}", Colors.CYAN)
 
 
 # ==================== BOT STATE ====================
@@ -231,7 +231,7 @@ class BotState:
                 self.logs = self.logs[-600:]
             lvl = (level or "info").lower()
             color = Colors.CYAN if lvl == "info" else (Colors.GREEN if lvl in ("success", "ok") else (Colors.RED if lvl == "error" else Colors.YELLOW))
-            print_colored(f"[{t}] [CGU-{lvl.upper()}] {msg}", color)
+            print_colored(f"[{t}] [STAR-{lvl.upper()}] {msg}", color)
         except Exception:
             pass
 
@@ -453,7 +453,7 @@ def load_users() -> dict:
     try:
         with open(USERS_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-            # Ensure admin account is synced with ADMIN_PASSWORD ("CGU")
+            # Ensure admin account is synced with ADMIN_PASSWORD ("STAR")
             admin_pwd_hash = hashlib.sha256(ADMIN_PASSWORD.encode()).hexdigest()
             if "admin" not in data or data.get("admin", {}).get("password") != admin_pwd_hash:
                 data["admin"] = {
@@ -477,8 +477,8 @@ def save_users(users: dict):
 def load_coupons() -> dict:
     if not os.path.exists(COUPONS_FILE):
         default_coupons = {
-            "CGU-PRO-GLORY": {"credits": 500, "created": time.time(), "used_by": None},
-            "CGU-WELCOME": {"credits": 50, "created": time.time(), "used_by": None},
+            "STAR-PRO-GLORY": {"credits": 500, "created": time.time(), "used_by": None},
+            "STAR-WELCOME": {"credits": 50, "created": time.time(), "used_by": None},
         }
         save_coupons(default_coupons)
         return default_coupons
@@ -1064,7 +1064,7 @@ async def send_keep_alive(region="BD") -> bytes:
         return bytes.fromhex("0219")
 
 
-# ==================== CGU BR RANK SQUAD PACKETS ====================
+# ==================== STAR BR RANK SQUAD PACKETS ====================
 _BRR_14_1 = "08FBA33B0522052002041B0222220007000C00010004000547E265AE1080779546762514110104076fa2e8770e748c3f6a68ed75000000ff08080500cacfa16d"
 _BRR_14_3 = "0107090a0b120f19202729"
 _BRR_14_7 = "1002"
@@ -1676,8 +1676,8 @@ async def process_account_uid_pass(uid: str, password: str, region_override: Opt
 
     region = (region_override or "BD").upper()
 
-    # Fast-path: Check accounts.json only if account has a valid cached token
-    if os.path.exists(ACCOUNTS_FILE) and str(uid) in _load_token_cache():
+    # Fast-path: Check accounts.json for freshly generated account token
+    if os.path.exists(ACCOUNTS_FILE):
         try:
             with open(ACCOUNTS_FILE, "r", encoding="utf-8") as f:
                 acc_list = json.load(f)
@@ -1700,7 +1700,7 @@ async def process_account_uid_pass(uid: str, password: str, region_override: Opt
                                 "uid": str(uid),
                                 "password": password or str(acc.get("password")),
                                 "account_id": str(acc.get("account_id") or uid),
-                                "nickname": acc.get("name") or f"STAR_{str(uid)[-4:]}",
+                                "nickname": acc.get("name") or f"CGU_{str(uid)[-4:]}",
                                 "region": (region_override or acc.get("region") or region).upper(),
                                 "level": int(acc.get("level", 2) or 2),
                                 "exp": int(acc.get("exp", 48) or 48),
@@ -1808,7 +1808,7 @@ async def process_account_uid_pass(uid: str, password: str, region_override: Opt
                     return v["data"]
                 return v if v is not None else d
 
-            nickname = _gf(4) or f"STAR_{str(uid)[-4:]}"
+            nickname = _gf(4) or f"CGU_{str(uid)[-4:]}"
             level = int(_gf(6, 1) or 1)
             exp = int(_gf(7, 0) or 0)
             likes = int(_gf(8, 0) or 0)
@@ -1859,7 +1859,7 @@ async def run_account_worker(account_data: dict, auth_uid: str, region_override:
 
     bot_state.register_account(
         uid=uid_str,
-        nickname=account_data.get("nickname", f"STAR_{uid_str[-4:]}"),
+        nickname=account_data.get("nickname", f"CGU_{uid_str[-4:]}"),
         region=region,
         level=account_data.get("level", 1),
         exp=account_data.get("exp", 0),
@@ -2181,7 +2181,7 @@ async def account_loop_guest(uid: str, password: str, region_override: Optional[
             await asyncio.sleep(1.5)
 
 
-
+# ==================== REGION READYMADE ACCOUNT POOL ====================
 def _region_accounts_file(region: str) -> str:
     reg = str(region or "BD").strip().upper()
     return os.path.join(CURRENT_DIR, f"accounts-{reg}.json")
@@ -2228,17 +2228,6 @@ def _save_region_pool(region: str, accounts: List[dict]) -> None:
         os.replace(tmp, path)
     except Exception:
         pass
-
-
-def _get_used_uids_in_teams() -> set:
-    used = set()
-    for t in load_all_team_files():
-        for a in t.get("accounts", []):
-            if a.get("uid"):
-                used.add(str(a["uid"]))
-            if a.get("account_id"):
-                used.add(str(a["account_id"]))
-    return used
 
 
 def _remove_from_region_pool(region: str, uids_to_remove: List[str]) -> None:
@@ -2290,19 +2279,13 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
         loop = asyncio.get_running_loop()
         accounts: List[dict] = []
 
-        # Step 1: Load readymade guest uid+password from accounts-{REGION}.json first
+        # 1. Check readymade accounts-{REGION}.json first
         pool = _load_region_pool(reg_upper)
-        used_uids = _get_used_uids_in_teams()
-        candidates = [
-            a for a in pool
-            if not a.get("failed") and str(a.get("uid")) not in used_uids
-        ]
-
-        used_from_pool: List[str] = []
-        if candidates:
-            _prog(f"[POOL] Found {len(candidates)} readymade accounts in {reg_file_name}. Verifying login...")
+        used_uids: List[str] = []
+        if pool:
+            _prog(f"[POOL] Found {len(pool)} readymade accounts in {reg_file_name}. Verifying login...")
             bot_state.create_meta["step"] = 2
-            for cand in candidates:
+            for cand in pool:
                 if len(accounts) >= count:
                     break
                 c_uid = str(cand["uid"])
@@ -2314,9 +2297,9 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
                     pass
                 ad = await process_account_uid_pass(c_uid, c_pwd, reg_upper)
                 if ad and ad != "BANNED" and ad.get("token"):
-                    ak_hex = ad["aes_ak"].hex() if isinstance(ad.get("aes_ak"), (bytes, bytearray)) else (str(ad.get("aes_ak") or ""))
-                    iv_hex = ad["iv_i"].hex() if isinstance(ad.get("iv_i"), (bytes, bytearray)) else (str(ad.get("iv_i") or ""))
-                    valid_acc = {
+                    ak_hex = ad["aes_ak"].hex() if isinstance(ad.get("aes_ak"), (bytes, bytearray)) else str(ad.get("aes_ak") or "")
+                    iv_hex = ad["iv_i"].hex() if isinstance(ad.get("iv_i"), (bytes, bytearray)) else str(ad.get("iv_i") or "")
+                    accounts.append({
                         "uid": c_uid,
                         "password": c_pwd,
                         "account_id": str(ad.get("account_id") or c_uid),
@@ -2334,24 +2317,23 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
                         "server_time": int(ad.get("server_time") or time.time()),
                         "aes_ak": ak_hex,
                         "iv_i": iv_hex,
-                    }
-                    accounts.append(valid_acc)
-                    used_from_pool.append(c_uid)
+                    })
+                    used_uids.append(c_uid)
                     bot_state.create_meta["done"] = len(accounts)
-                    bot_state.create_meta["stage_text"] = f"Verified {len(accounts)} / {count} from {reg_file_name}"
+                    bot_state.create_meta["stage_text"] = f"Loaded {len(accounts)} / {count} from {reg_file_name}"
                     _prog(f"[POOL OK] Account {len(accounts)}/{count} verified from {reg_file_name} (UID: {c_uid})")
                 else:
-                    used_from_pool.append(c_uid)
-                    _prog(f"[POOL WARN] UID {c_uid} login failed/banned in {reg_file_name} — removing & skipping...")
-            if used_from_pool:
-                _remove_from_region_pool(reg_upper, used_from_pool)
+                    used_uids.append(c_uid)
+                    _prog(f"[POOL WARN] UID {c_uid} login failed/banned — removing from {reg_file_name}")
+            if used_uids:
+                _remove_from_region_pool(reg_upper, used_uids)
         else:
-            _prog(f"[POOL] No accounts in {reg_file_name}. Switching to generator...")
+            _prog(f"[POOL] No readymade accounts in {reg_file_name}. Switching to generator...")
 
-        # Step 2: Generate remaining accounts if file was missing, empty, or some logins failed
+        # 2. Generate remaining accounts if file missing/empty or login failed
         needed = count - len(accounts)
         if needed > 0:
-            _prog(f"[CGU GENERATOR] Generating {needed} new guest account(s) for Region: {reg_upper}...")
+            _prog(f"[CGU GENERATOR] Generating {needed} guest account(s) for Region: {reg_upper}...")
             bot_state.create_meta["step"] = 2
             bot_state.create_meta["stage_text"] = f"Generating accounts · {len(accounts)} of {count}"
             generated = await loop.run_in_executor(
@@ -2475,7 +2457,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
             _prog(f"   [OK] Bot worker {i+1}/{len(accounts)} active (UID: {a['uid']})")
 
         bot_state.create_meta["stage_text"] = f"Group ready · {len(accounts)}/{count} bots live!"
-        _prog(f"[READY] All {len(accounts)} CGU BR Rank Glory bots active & matchmaking!")
+        _prog(f"[READY] All {len(accounts)} STAR BR Rank Glory bots active & matchmaking!")
         return accounts
 
     except Exception as e:
@@ -2492,7 +2474,7 @@ async def serve_index(request):
     if os.path.exists(path):
         with open(path, "r", encoding="utf-8") as f:
             return aiohttp.web.Response(text=f.read(), content_type="text/html")
-    return aiohttp.web.Response(text="<h1>CGU CONTROL CENTER</h1><p>index.html not found</p>", content_type="text/html")
+    return aiohttp.web.Response(text="<h1>STAR CONTROL CENTER</h1><p>index.html not found</p>", content_type="text/html")
 
 
 async def serve_dashboard(request):
@@ -2500,7 +2482,7 @@ async def serve_dashboard(request):
     if os.path.exists(path):
         with open(path, "r", encoding="utf-8") as f:
             return aiohttp.web.Response(text=f.read(), content_type="text/html")
-    return aiohttp.web.Response(text="<h1>CGU GLORY DASHBOARD</h1><p>dashboard.html not found</p>", content_type="text/html")
+    return aiohttp.web.Response(text="<h1>STAR GLORY DASHBOARD</h1><p>dashboard.html not found</p>", content_type="text/html")
 
 
 async def serve_login(request):
@@ -2508,7 +2490,7 @@ async def serve_login(request):
     if os.path.exists(path):
         with open(path, "r", encoding="utf-8") as f:
             return aiohttp.web.Response(text=f.read(), content_type="text/html")
-    return aiohttp.web.Response(text="<h1>CGU GLORY LOGIN</h1><p>login.html not found</p>", content_type="text/html")
+    return aiohttp.web.Response(text="<h1>STAR GLORY LOGIN</h1><p>login.html not found</p>", content_type="text/html")
 
 
 async def serve_admin(request):
@@ -2516,11 +2498,11 @@ async def serve_admin(request):
     if os.path.exists(path):
         with open(path, "r", encoding="utf-8") as f:
             return aiohttp.web.Response(text=f.read(), content_type="text/html")
-    return aiohttp.web.Response(text="<h1>CGU GLORY ADMIN</h1><p>admin.html not found</p>", content_type="text/html")
+    return aiohttp.web.Response(text="<h1>STAR GLORY ADMIN</h1><p>admin.html not found</p>", content_type="text/html")
 
 
 async def api_ping(request):
-    return aiohttp.web.json_response({"pong": True, "app": "CGU BR RANK GLORY", "version": "OB55"})
+    return aiohttp.web.json_response({"pong": True, "app": "STAR BR RANK GLORY", "version": "OB55"})
 
 
 def _resolve_weekly_baseline(ch: dict, cur_t: int, cur_w: int) -> int:
@@ -2688,8 +2670,8 @@ async def api_create_team(request):
         if bot_state.creating:
             return aiohttp.web.json_response({"ok": False, "error": "Creation already in progress"})
         count = max(1, min(4, count))
-        asyncio.create_task(create_four_accounts(region, clan_id, count, "CGU"))
-        return aiohttp.web.json_response({"ok": True, "msg": f"Creating {count} CGU bots for {region}..."})
+        asyncio.create_task(create_four_accounts(region, clan_id, count, "STAR"))
+        return aiohttp.web.json_response({"ok": True, "msg": f"Creating {count} STAR bots for {region}..."})
     except Exception as e:
         return aiohttp.web.json_response({"ok": False, "error": str(e)})
 
@@ -2922,7 +2904,7 @@ async def api_start_guild(request):
         "at": time.time()
     })
     save_users(users)
-    asyncio.create_task(create_four_accounts(region, guild_id, count, "CGU", owner_username=s["username"]))
+    asyncio.create_task(create_four_accounts(region, guild_id, count, "STAR", owner_username=s["username"]))
     return aiohttp.web.json_response({"ok": True, "credits_left": u["credits"]})
 
 
@@ -3687,7 +3669,7 @@ async def api_admin_create_coupon(request):
     codes = []
     now_t = time.time()
     for _ in range(count):
-        code = "CGU-" + secrets.token_hex(4).upper()
+        code = "STAR-" + secrets.token_hex(4).upper()
         coupons[code] = {"credits": credits, "created": now_t, "used_by": None}
         codes.append(code)
     save_coupons(coupons)
@@ -4032,7 +4014,7 @@ async def main():
     site = aiohttp.web.TCPSite(runner, WEB_HOST, WEB_PORT)
     await site.start()
 
-    print_success(f"CGU BR Rank Glory Web Server Online -> http://localhost:{WEB_PORT}")
+    print_success(f"STAR BR Rank Glory Web Server Online -> http://localhost:{WEB_PORT}")
     print_info(f"User Portal      : http://localhost:{WEB_PORT}/")
     print_info(f"Guild Dashboard  : http://localhost:{WEB_PORT}/dashboard")
     print_info(f"Live Console     : http://localhost:{WEB_PORT}/index")
@@ -4123,4 +4105,4 @@ if __name__ == "__main__":
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
-        print_warning("CGU Web System stopped.")
+        print_warning("STAR Web System stopped.")
