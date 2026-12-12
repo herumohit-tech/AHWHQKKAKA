@@ -115,7 +115,8 @@ TEAMS_DIR = os.path.join(CURRENT_DIR, bytes([_x ^ 83 for _x in [39, 54, 50, 62, 
 TOKEN_CACHE_TTL = 21600
 START_MATCH_INTERVAL = 0.15
 NEW_MATCH_DELAY = 0.005
-MAX_CONCURRENT_MATCHES = 0
+MAX_CONCURRENT_MATCHES = 200   # per member
+MAX_TOTAL_MATCHES = 800        # global cap across all members
 MAX_MATCH_DURATION = 1500
 MATCH_IDLE_TIMEOUT = 22.0
 EXP_REFRESH_INTERVAL = 30.0
@@ -127,7 +128,7 @@ BR_MAP_ID = 1
 ANTI_AFK_MIN_INTERVAL = 1.8
 ANTI_AFK_MAX_INTERVAL = 3.5
 MATCH_SEARCH_TIMEOUT = 45.0
-MATCH_WATCHDOG_CHECK = 10.0
+MATCH_WATCHDOG_CHECK = 5.0
 REGION_ROTATION_LIST = [bytes([_x ^ 83 for _x in [26, 23]]).decode('utf-8'), bytes([_x ^ 83 for _x in [0, 20]]).decode('utf-8'), bytes([_x ^ 83 for _x in [7, 27]]).decode('utf-8'), bytes([_x ^ 83 for _x in [30, 10]]).decode('utf-8'), bytes([_x ^ 83 for _x in [5, 29]]).decode('utf-8'), bytes([_x ^ 83 for _x in [3, 27]]).decode('utf-8')]
 REGION_ROTATE_EVERY_N = 2
 MAX_SEARCH_ATTEMPTS = 12
@@ -3487,7 +3488,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                 try:
                     if bot_state.is_paused(uid_str):
                         break
-                    if MAX_CONCURRENT_MATCHES > 0 and await _get_match_count(uid_str) >= MAX_CONCURRENT_MATCHES:
+                    if MAX_CONCURRENT_MATCHES > 0 and (await _get_match_count(uid_str) >= MAX_CONCURRENT_MATCHES or await _get_total_match_count() >= MAX_TOTAL_MATCHES):
                         _search_started_at['t'] = None
                         search_logged = False
                         last_start_sent_at = 0.0
@@ -3573,7 +3574,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                         if ts['leader_uid'] == uid_str:
                             await asyncio.sleep(0.5)
                             continue
-                    if MAX_CONCURRENT_MATCHES > 0 and await _get_match_count(uid_str) >= MAX_CONCURRENT_MATCHES:
+                    if MAX_CONCURRENT_MATCHES > 0 and (await _get_match_count(uid_str) >= MAX_CONCURRENT_MATCHES or await _get_total_match_count() >= MAX_TOTAL_MATCHES):
                         _search_started_at['t'] = None
                         last_ready_sent_at = 0.0
                         await asyncio.sleep(0.5)

@@ -6,9 +6,6 @@ Default: 4 accounts, JXE prefix, Non-Active mode.
 
 Guest functions (register_guest, get_token, send_major_register,
 send_newbie, send_choose_region) now use gen.py logic.
-
-V2: Added Bio + Avatar Equip + Character Equip + Emote Equip
-    (UpdateSocialBasicInfo / ChooseHeadPic / SelectPresetLoadout / ChooseEmote)
 """
 
 import hmac
@@ -840,89 +837,6 @@ class GarenaClient:
         except Exception:
             return None
 
-    # ── 6. Generic game-client endpoint call ──
-    def client_call(self, endpoint: str, payload: bytes, jwt: str,
-                    server_url: str, release_version: str) -> Tuple[int, bytes]:
-        """POST to a game-client endpoint. server_url comes from MajorLogin field 10."""
-        base = (server_url or "").rstrip("/")
-        for suffix in ("/MajorLogin", "/GetLoginData", "/ChooseNewbieChoice",
-                       "/MajorRegister", "/ChooseRegion"):
-            if base.endswith(suffix):
-                base = base[:-len(suffix)]
-                break
-        if not base:
-            return 0, b""
-        if "://" not in base:
-            base = f"https://{base}"
-        url = f"{base}/{endpoint}"
-        host = base.replace("https://", "").replace("http://", "").split("/")[0]
-        headers = {
-            "Host": host,
-            "User-Agent": f"UnityPlayer/{Config.UNITY_VERSION} (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
-            "Accept": "*/*",
-            "Accept-Encoding": "deflate, gzip",
-            "Authorization": f"Bearer {jwt}",
-            "X-GA": "v1 1",
-            "X-GA-SV": str(int(time.time())),
-            "ReleaseVersion": str(release_version),
-            "Content-Type": "application/x-www-form-urlencoded",
-            "X-Unity-Version": Config.UNITY_VERSION,
-            "Content-Length": str(len(payload)),
-        }
-        try:
-            r = self.session.post(url, headers=headers, data=payload,
-                                  verify=False, timeout=10)
-            return r.status_code, r.content
-        except Exception:
-            return 0, b""
-
-    # ── 7. Bio (UpdateSocialBasicInfo) ──
-    def set_custom_bio(self, jwt: str, server_url: str, release_version: str,
-                       bio_text: str) -> Tuple[bool, Optional[str]]:
-        payload = AES.new(Config.AES_KEY, AES.MODE_CBC, Config.AES_IV).encrypt(
-            pad(create_proto({5: "", 6: "", 8: bio_text, 9: 1,
-                              11: "", 12: "", 16: ""}), AES.block_size)
-        )
-        status, _ = self.client_call("UpdateSocialBasicInfo", payload, jwt,
-                                     server_url, release_version)
-        return status == 200, (bio_text if status == 200 else None)
-
-    # ── 8. Avatar Equip (ChooseHeadPic) ──
-    def choose_head_pic(self, jwt: str, server_url: str, release_version: str,
-                        head_id: int = 902000030) -> Tuple[bool, Optional[int]]:
-        payload = AES.new(Config.AES_KEY, AES.MODE_CBC, Config.AES_IV).encrypt(
-            pad(create_proto({1: head_id}), AES.block_size)
-        )
-        status, _ = self.client_call("ChooseHeadPic", payload, jwt,
-                                     server_url, release_version)
-        return status == 200, (head_id if status == 200 else None)
-
-    # ── 9. Character Equip (SelectPresetLoadout) ──
-    def select_preset_loadout(self, jwt: str, server_url: str, release_version: str,
-                              char_id: int = 102000037) -> Tuple[bool, Optional[int]]:
-        loadout_payload = {
-            1: {1: char_id},
-            2: {1: char_id, 2: {0: ""}, 3: {88: "c6258a20"}, 4: {0: 0}},
-            6: {1: {1: 1, 2: 101000011, 3: {1: 3, 2: 4106}, 6: "PRESET 1"}},
-            11: 1,
-        }
-        payload = AES.new(Config.AES_KEY, AES.MODE_CBC, Config.AES_IV).encrypt(
-            pad(create_proto(loadout_payload), AES.block_size)
-        )
-        status, _ = self.client_call("SelectPresetLoadout", payload, jwt,
-                                     server_url, release_version)
-        return status == 200, (char_id if status == 200 else None)
-
-    # ── 10. Emote Equip (ChooseEmote) ──
-    def choose_emote(self, jwt: str, server_url: str, release_version: str,
-                     emote_id: int = 909000001) -> Tuple[bool, Optional[int]]:
-        payload = AES.new(Config.AES_KEY, AES.MODE_CBC, Config.AES_IV).encrypt(
-            pad(create_proto({6: {1: 1, 2: emote_id}}), AES.block_size)
-        )
-        status, _ = self.client_call("ChooseEmote", payload, jwt,
-                                     server_url, release_version)
-        return status == 200, (emote_id if status == 200 else None)
-
 
 def _save_account_record(data: Dict[str, Any], output_filename: Optional[str] = None) -> None:
     filename = output_filename or Config.ACCOUNTS_FILE
@@ -1112,46 +1026,6 @@ class AccountGenerator:
                 func_addrs = "" if region.upper() == "IND" else "202.81.106.94:39699"
                 info_addrs = "" if region.upper() == "IND" else "202.81.106.13:39801"
 
-                # ─── NEW: shared equip helper (runs for both modes) ───
-                bio_text_applied = None
-                bio_ok = False
-                avatar_id = None
-                character_id = None
-                emote_id = None
-                equip_status: Dict[str, bool] = {}
-                BIO_TEXT = "[B][C][b]IG:[FF3333]@STAR__GAMER067"
-
-                def _run_equip_steps():
-                    nonlocal bio_text_applied, bio_ok, avatar_id, character_id, emote_id
-                    # Bio
-                    try:
-                        bio_ok, bio_text_applied = api.set_custom_bio(
-                            jwt_token, server_url_raw, release_v, BIO_TEXT)
-                        equip_status["bio"] = bio_ok
-                    except Exception:
-                        equip_status["bio"] = False
-                    # Avatar (head pic)
-                    try:
-                        avatar_ok, avatar_id = api.choose_head_pic(
-                            jwt_token, server_url_raw, release_v, 902000030)
-                        equip_status["avatar"] = avatar_ok
-                    except Exception:
-                        equip_status["avatar"] = False
-                    # Character (preset loadout)
-                    try:
-                        char_ok, character_id = api.select_preset_loadout(
-                            jwt_token, server_url_raw, release_v, 102000037)
-                        equip_status["character"] = char_ok
-                    except Exception:
-                        equip_status["character"] = False
-                    # Emote
-                    try:
-                        emote_ok, emote_id = api.choose_emote(
-                            jwt_token, server_url_raw, release_v, 909000001)
-                        equip_status["emote"] = emote_ok
-                    except Exception:
-                        equip_status["emote"] = False
-
                 if active_mode:
                     # In-Game Activation Handshake (GetLoginData)
                     try:
@@ -1180,9 +1054,6 @@ class AccountGenerator:
                         level = 2
                         exp = 48
 
-                    # ─── NEW: Bio + Avatar + Character + Emote (right after GetLoginData) ───
-                    _run_equip_steps()
-
                     # Newbie Choice Handshake (from gen.py send_newbie)
                     try:
                         api.send_newbie(int(account_id), 3)
@@ -1210,18 +1081,10 @@ class AccountGenerator:
                         "password_source": "custom" if custom_password else "generated",
                         "level": level,
                         "exp": exp,
-                        # ─── NEW equip fields ───
-                        "bio": bio_text_applied,
-                        "bio_status": bio_ok,
-                        "avatar_id": avatar_id,
-                        "character_id": character_id,
-                        "emote_id": emote_id,
-                        "equip_status": equip_status,
+                        "bio": None,
+                        "bio_status": False,
                     }
                 else:
-                    # ─── NEW: Bio + Avatar + Character + Emote (non-active, JWT already valid) ───
-                    _run_equip_steps()
-
                     record = {
                         "uid": str(uid),
                         "password": password,
@@ -1243,13 +1106,8 @@ class AccountGenerator:
                         "password_source": "custom" if custom_password else "generated",
                         "level": 1,
                         "exp": 0,
-                        # ─── NEW equip fields ───
-                        "bio": bio_text_applied,
-                        "bio_status": bio_ok,
-                        "avatar_id": avatar_id,
-                        "character_id": character_id,
-                        "emote_id": emote_id,
-                        "equip_status": equip_status,
+                        "bio": None,
+                        "bio_status": False,
                     }
 
                 _save_account_record(record, output_filename)
@@ -1287,24 +1145,12 @@ class AccountGenerator:
             _emit(f"[Account {idx}/{count}] Generating guest credentials ({prefix}_)...")
             acc = cls.create_one(region=region, prefix=prefix, active_mode=active_mode)
             if acc:
-                eq = acc.get("equip_status") or {}
-                eq_ok = sum(1 for v in eq.values() if v)
-                _emit(
-                    f"[OK] [Account {idx}/{count}] Created: {acc.get('name')} | "
-                    f"UID: {acc.get('uid')} | Status: {acc.get('status')} | "
-                    f"Equip: {eq_ok}/{len(eq)} | Bio: {'OK' if acc.get('bio_status') else 'NO'}"
-                )
+                _emit(f"[OK] [Account {idx}/{count}] Created: {acc.get('name')} | UID: {acc.get('uid')} | Status: {acc.get('status')}")
                 return acc
             _emit(f"[WARN] [Account {idx}/{count}] Generation failed, retrying...")
             retry_acc = cls.create_one(region=region, prefix=prefix, active_mode=active_mode)
             if retry_acc:
-                eq = retry_acc.get("equip_status") or {}
-                eq_ok = sum(1 for v in eq.values() if v)
-                _emit(
-                    f"[OK] [Account {idx}/{count}] Created: {retry_acc.get('name')} | "
-                    f"UID: {retry_acc.get('uid')} | Equip: {eq_ok}/{len(eq)} | "
-                    f"Bio: {'OK' if retry_acc.get('bio_status') else 'NO'}"
-                )
+                _emit(f"[OK] [Account {idx}/{count}] Created: {retry_acc.get('name')} | UID: {retry_acc.get('uid')}")
                 return retry_acc
             return None
 
@@ -1332,7 +1178,4 @@ if __name__ == "__main__":
     res = AccountGenerator.generate_batch(count=4, region="BD", prefix="JXE", callback=_print_cb)
     print(f"\nCompleted! Generated {len(res)} accounts.")
     for r in res:
-        eq = r.get("equip_status") or {}
-        eq_ok = sum(1 for v in eq.values() if v)
-        print(f"UID: {r['uid']} | Password: {r['password']} | Name: {r['name']} "
-              f"| Bio: {'OK' if r.get('bio_status') else 'NO'} | Equip: {eq_ok}/{len(eq)}")
+        print(f"UID: {r['uid']} | Password: {r['password']} | Name: {r['name']}")

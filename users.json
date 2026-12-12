@@ -1,6 +1,6 @@
 {
   "admin": {
-    "password": "c69ebb8ca7f0bae0d1f0eee231312fb48d2dbae5611220b48e0e579bbffae14d",
+    "password": "21e022b6805c304025c62c62403ce23da09ef54bd5722e7c6be9da3f316c6726",
     "is_admin": true,
     "credits": 999999,
     "guilds": [
@@ -35,293 +35,48 @@
     ],
     "created": 1796377989.948562
   },
-  "star67": {
-    "password": "3f168cc67ed38145b0fde4d5dc81e4d36071d52ac33b31fe9df9a802502d9101",
+  "sgxcodex": {
+    "password": "86ab4e60c48d6ec293461fa14df1f7b97203a142b1ee793f9e14bd6ceb7c034f",
     "is_admin": false,
-    "credits": 1078,
+    "credits": 16,
     "guilds": [
       {
-        "guild_id": "349494949",
-        "clan_id": "349494949",
+        "guild_id": "3047671009",
+        "clan_id": "3047671009",
         "count": 4,
         "region": "IND",
-        "at": 1796729601.0465636
-      },
-      {
-        "guild_id": "349494949",
-        "clan_id": "349494949",
-        "count": 4,
-        "region": "VN",
-        "at": 1796729823.5849648
-      },
-      {
-        "guild_id": "3051228915",
-        "clan_id": "3051228915",
-        "count": 4,
-        "region": "IND",
-        "at": 1796733117.6425488
-      },
-      {
-        "guild_id": "3051228915",
-        "clan_id": "3051228915",
-        "count": 4,
-        "region": "BD",
-        "at": 1796733243.51274
-      },
-      {
-        "guild_id": "3051228915",
-        "clan_id": "3051228915",
-        "count": 4,
-        "region": "IND",
-        "at": 1796733348.277935
-      },
-      {
-        "guild_id": "3051228915",
-        "clan_id": "3051228915",
-        "count": 4,
-        "region": "IND",
-        "at": 1796733712.2841308
-      },
-      {
-        "guild_id": "star67",
-        "clan_id": "star67",
-        "count": 4,
-        "region": "IND",
-        "at": 1796734127.9308696
-      },
-      {
-        "guild_id": "star67",
-        "clan_id": "star67",
-        "count": 4,
-        "region": "BD",
-        "at": 1796735560.0580838
-      },
-      {
-        "guild_id": "star67",
-        "clan_id": "star67",
-        "count": 4,
-        "region": "BD",
-        "at": 1796735863.7739332
-      },
-      {
-        "guild_id": "star67",
-        "clan_id": "star67",
-        "count": 4,
-        "region": "BD",
-        "at": 1796736034.9471154
-      },
-      {
-        "guild_id": "star67",
-        "clan_id": "star67",
-        "count": 4,
-        "region": "BD",
-        "at": 1796736066.6989465
-      },
-      {
-        "guild_id": "25888885",
-        "clan_id": "25888885",
-        "count": 4,
-        "region": "BD",
-        "at": 1796736142.2899325
-      },
-      {
-        "guild_id": "star67",
-        "clan_id": "star67",
-        "count": 4,
-        "region": "BD",
-        "at": 1796736699.9069111
-      },
-      {
-        "guild_id": "3107049478",
-        "clan_id": "3107049478",
-        "count": 4,
-        "region": "BD",
-        "at": 1796737417.2319622
-      },
-      {
-        "guild_id": "3057054729",
-        "clan_id": "3057054729",
-        "count": 4,
-        "region": "IND",
-        "at": 1796741553.6423378
-      },
-      {
-        "guild_id": "3057054729",
-        "clan_id": "3057054729",
-        "count": 4,
-        "region": "IND",
-        "at": 1796741623.6849713
-      },
-      {
-        "guild_id": "3057054729",
-        "clan_id": "3057054729",
-        "count": 4,
-        "region": "IND",
-        "at": 1796741763.7801423
-      },
-      {
-        "guild_id": "3056538845",
-        "clan_id": "3056538845",
-        "count": 4,
-        "region": "IND",
-        "at": 1796749424.2931523
-      },
-      {
-        "guild_id": "3056538845",
-        "clan_id": "3056538845",
-        "count": 4,
-        "region": "IND",
-        "at": 1796749495.7770593
-      },
-      {
-        "guild_id": "3056538845",
-        "clan_id": "3056538845",
-        "count": 4,
-        "region": "IND",
-        "at": 1796749665.3087544
-      },
-      {
-        "guild_id": "3056538845",
-        "clan_id": "3056538845",
-        "count": 4,
-        "region": "IND",
-        "at": 1796749677.8856163
-      },
-      {
-        "guild_id": "3056538845",
-        "clan_id": "3056538845",
-        "count": 4,
-        "region": "IND",
-        "at": 1796749722.8417428
-      },
-      {
-        "guild_id": "3056538845",
-        "clan_id": "3056538845",
-        "count": 4,
-        "region": "IND",
-        "at": 1796749791.2447863
-      },
-      {
-        "guild_id": "3056538845",
-        "clan_id": "3056538845",
-        "count": 4,
-        "region": "IND",
-        "at": 1796749994.6296601
-      },
-      {
-        "guild_id": "3056538845",
-        "clan_id": "3056538845",
-        "count": 4,
-        "region": "IND",
-        "at": 1796762344.1820552
-      },
-      {
-        "guild_id": "3056538845",
-        "clan_id": "3056538845",
-        "count": 4,
-        "region": "IND",
-        "at": 1796762566.6301463
-      },
-      {
-        "guild_id": "3056538845",
-        "clan_id": "3056538845",
-        "count": 4,
-        "region": "IND",
-        "at": 1796763640.5965824
-      },
-      {
-        "guild_id": "3056538845",
-        "clan_id": "3056538845",
-        "count": 4,
-        "region": "IND",
-        "at": 1796764605.1558764
-      },
-      {
-        "guild_id": "3056538845",
-        "clan_id": "3056538845",
-        "count": 4,
-        "region": "IND",
-        "at": 1796765835.7283995
-      },
-      {
-        "guild_id": "3056538845",
-        "clan_id": "3056538845",
-        "count": 4,
-        "region": "IND",
-        "at": 1796766151.250716
-      },
-      {
-        "guild_id": "3056538845",
-        "clan_id": "3056538845",
-        "count": 4,
-        "region": "IND",
-        "at": 1796783248.8539748
-      },
-      {
-        "guild_id": "3056538845",
-        "clan_id": "3056538845",
-        "count": 4,
-        "region": "IND",
-        "at": 1796787141.8525004
-      },
-      {
-        "guild_id": "3056538845",
-        "clan_id": "3056538845",
-        "count": 4,
-        "region": "IND",
-        "at": 1796791089.8513794
-      },
-      {
-        "guild_id": "3056538845",
-        "clan_id": "3056538845",
-        "count": 4,
-        "region": "IND",
-        "at": 1796792795.1804872
-      },
-      {
-        "guild_id": "3054429461",
-        "clan_id": "3054429461",
-        "count": 4,
-        "region": "IND",
-        "at": 1796816293.4363298
-      },
-      {
-        "guild_id": "599669996",
-        "clan_id": "599669996",
-        "count": 4,
-        "region": "IND",
-        "at": 1796824034.587903
-      },
-      {
-        "guild_id": "599669996",
-        "clan_id": "599669996",
-        "count": 4,
-        "region": "IND",
-        "at": 1796824138.2002897
+        "at": 1796724403.8721797
       }
     ],
-    "created": 1796729210.7057252
+    "created": 1796724176.4708366
   },
-  "brraja11": {
-    "password": "95ca2c58a7797cdc1be4e0ac08eecc2c0a92bb6210da9650154ae1dd540fcf0e",
+  "sgxcodexx": {
+    "password": "86ab4e60c48d6ec293461fa14df1f7b97203a142b1ee793f9e14bd6ceb7c034f",
     "is_admin": false,
-    "credits": 0,
-    "guilds": [],
-    "created": 1796791598.4745147
-  },
-  "star68": {
-    "password": "9ec2063074431615baeca9c02490a8aee2e66c7779937707fcd37a1b75854687",
-    "is_admin": false,
-    "credits": 180,
+    "credits": 8,
     "guilds": [
       {
-        "guild_id": "3056538845",
-        "clan_id": "3056538845",
+        "guild_id": "3047671009",
+        "clan_id": "3047671009",
         "count": 4,
         "region": "IND",
-        "at": 1796812949.8174415
+        "at": 1796727492.186569
+      },
+      {
+        "guild_id": "3047671009",
+        "clan_id": "3047671009",
+        "count": 4,
+        "region": "IND",
+        "at": 1796735832.9378932
+      },
+      {
+        "guild_id": "3054016931",
+        "clan_id": "3054016931",
+        "count": 4,
+        "region": "IND",
+        "at": 1796745145.513961
       }
     ],
-    "created": 1796812564.561738
+    "created": 1796727223.85914
   }
 }
