@@ -171,15 +171,21 @@ def _mongo_save_team(gid: str, data: dict) -> bool:
         return False
 
 
-def _mongo_delete_team(gid: str) -> bool:
+def _mongo_delete_team(gid: str = "", clan_id: str = "") -> int:
     db = _get_mongo_db()
     if db is None:
-        return False
+        return 0
     try:
-        db["teams"].delete_one({"_id": str(gid)})
-        return True
+        deleted = 0
+        if gid:
+            r1 = db["teams"].delete_many({"$or": [{"_id": str(gid)}, {"group_id": str(gid)}]})
+            deleted += r1.deleted_count
+        if clan_id and not gid:
+            r2 = db["teams"].delete_many({"$or": [{"clan_id": str(clan_id)}, {"_id": str(clan_id)}]})
+            deleted += r2.deleted_count
+        return deleted
     except Exception:
-        return False
+        return 0
 
 
 def _mongo_load_all_teams() -> Optional[List[dict]]:
@@ -715,7 +721,7 @@ def load_all_team_files() -> list:
         return [dict(t) for t in _teams_memo]
     teams = []
     m_teams = _mongo_load_all_teams()
-    if m_teams:
+    if m_teams is not None:
         for d in m_teams:
             accs = d.get("accounts", [])
             if accs:
@@ -731,8 +737,6 @@ def load_all_team_files() -> list:
                         d = json.load(fp)
                         accs = d.get("accounts", [])
                         if accs:
-                            gid = str(d.get("group_id") or d.get("clan_id") or f[6:-5])
-                            _mongo_save_team(gid, d)
                             d["uids"] = [str(a.get("uid")) for a in accs if a.get("uid")]
                             d["account_ids"] = [str(a.get("account_id")) for a in accs if a.get("account_id")]
                             d["count"] = len(accs)
@@ -3278,7 +3282,22 @@ async def api_team_delete(request):
     clan_id = str(body.get("clan_id") or "").strip()
     if not group_id and not clan_id:
         return aiohttp.web.json_response({"ok": False, "error": "group_id or clan_id required"})
-    paths = []
+
+    _invalidate_teams_memo()
+    matched_teams = []
+    matched_paths = set()
+
+    # 1. Collect matching teams from MongoDB / active store
+    for d in load_all_team_files():
+        tgid = str(d.get("group_id") or d.get("clan_id") or "")
+        tcid = str(d.get("clan_id") or "")
+        if group_id:
+            if tgid == group_id:
+                matched_teams.append(d)
+        elif clan_id and tcid == clan_id:
+            matched_teams.append(d)
+
+    # 2. Collect matching local files in TEAMS_DIR
     if os.path.exists(TEAMS_DIR):
         for fname in os.listdir(TEAMS_DIR):
             if fname.startswith("group_") and fname.endswith(".json"):
@@ -3286,51 +3305,69 @@ async def api_team_delete(request):
                 try:
                     with open(fp, "r", encoding="utf-8") as f:
                         d = json.load(f)
-                    tgid = str(d.get("group_id") or d.get("clan_id") or "")
+                    tgid = str(d.get("group_id") or d.get("clan_id") or fname[6:-5])
                     tcid = str(d.get("clan_id") or "")
                     if group_id:
                         if tgid == group_id or fname == f"group_{group_id}.json":
-                            paths.append(fp)
+                            matched_paths.add(fp)
+                            if not any(str(t.get("group_id") or "") == tgid for t in matched_teams):
+                                matched_teams.append(d)
                     elif clan_id and tcid == clan_id:
-                        paths.append(fp)
+                        matched_paths.add(fp)
+                        if not any(str(t.get("group_id") or "") == tgid for t in matched_teams):
+                            matched_teams.append(d)
                 except Exception:
-                    pass
-    for path in paths:
-        if os.path.exists(path):
+                    if group_id and fname == f"group_{group_id}.json":
+                        matched_paths.add(fp)
+
+    deleted_count = 0
+    for d in matched_teams:
+        del_gid = str(d.get("group_id") or d.get("clan_id") or group_id or "")
+        if del_gid:
+            _team_states.pop(del_gid, None)
             try:
-                with open(path, "r", encoding="utf-8") as f:
-                    d = json.load(f)
-                del_gid = str(d.get("group_id") or "")
-                if del_gid:
-                    _team_states.pop(del_gid, None)
-                    try:
-                        br_engine._team_states.pop(del_gid, None)
-                    except Exception:
-                        pass
-                for a in d.get("accounts", []):
-                    u = str(a.get("uid", ""))
-                    aid = str(a.get("account_id", ""))
-                    for k in {u, aid, bot_state.auth_to_game_id.get(u), bot_state.game_to_auth_id.get(aid)}:
-                        if not k:
-                            continue
-                        try:
-                            br_engine.cancel_matches_for_uid(k)
-                        except Exception:
-                            pass
-                        if k in bot_state.account_workers:
-                            try:
-                                bot_state.account_workers[k].cancel()
-                            except Exception:
-                                pass
-                            bot_state.account_workers.pop(k, None)
-                        bot_state.accounts.pop(k, None)
-                if del_gid:
-                    _mongo_delete_team(del_gid)
-                os.remove(path)
-                _invalidate_teams_memo()
+                br_engine._team_states.pop(del_gid, None)
             except Exception:
                 pass
-    return aiohttp.web.json_response({"ok": True, "deleted": len(paths)})
+            local_fp = os.path.join(TEAMS_DIR, f"group_{del_gid}.json")
+            if os.path.exists(local_fp):
+                matched_paths.add(local_fp)
+        for a in d.get("accounts", []):
+            u = str(a.get("uid", ""))
+            aid = str(a.get("account_id", ""))
+            for k in {u, aid, bot_state.auth_to_game_id.get(u), bot_state.game_to_auth_id.get(aid)}:
+                if not k:
+                    continue
+                try:
+                    br_engine.cancel_matches_for_uid(k)
+                except Exception:
+                    pass
+                if k in bot_state.account_workers:
+                    try:
+                        bot_state.account_workers[k].cancel()
+                    except Exception:
+                        pass
+                    bot_state.account_workers.pop(k, None)
+                bot_state.accounts.pop(k, None)
+        if del_gid:
+            _mongo_delete_team(gid=del_gid)
+        deleted_count += 1
+
+    # Always force-delete from MongoDB by requested group_id / clan_id too
+    m_del = _mongo_delete_team(gid=group_id, clan_id=clan_id)
+    if deleted_count == 0 and m_del > 0:
+        deleted_count = m_del
+
+    # Remove all matched local files
+    for fp in matched_paths:
+        try:
+            if os.path.exists(fp):
+                os.remove(fp)
+        except Exception:
+            pass
+
+    _invalidate_teams_memo()
+    return aiohttp.web.json_response({"ok": True, "deleted": max(deleted_count, len(matched_paths))})
 
 
 def _restart_team_accounts(t: dict) -> int:
