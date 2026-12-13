@@ -194,7 +194,7 @@ def _mongo_load_all_teams() -> Optional[List[dict]]:
         return docs
     except Exception:
         return None
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "STAR")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "STAR34")
 
 # Battle Royale Configuration (Strictly BR Mode)
 BR_MODE_ID = 1
@@ -3039,7 +3039,7 @@ async def api_register(request):
     users[u] = {
         "password": _hash_password(p),
         "is_admin": False,
-        "credits": 20,
+        "credits": 0,
         "guilds": [],
         "created": time.time(),
     }
