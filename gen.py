@@ -108,7 +108,7 @@ class Config:
     BD_GUEST_REGISTER_URL = "https://ffmconnect.ppmainecoonghj.com/api/v2/oauth/guest:register"
     BD_TOKEN_URL          = "https://ffmconnect.ppmainecoonghj.com/api/v2/oauth/guest/token:grant"
 
-    BIO_TEXT       = "[B][C][b]IG:[FF3333]@STAR__GAMER067.[00BFFF]TG:@STAR_GMR"
+    BIO_TEXT       = "[B][C]ｆｆｇｌｏｒｙ. ｖｉｐ"
     BIO_FALLBACKS  = ["STAR GAMER", "Free Fire"]
 
     # ── BAN-PREVENTION FLAGS ─────────────────────────────────────────
