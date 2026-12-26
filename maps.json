@@ -1,0 +1,16 @@
+[
+  {
+    "id": "2c3a1ef7",
+    "label": "MAIN CRAFTLAND MAP",
+    "map_code": "#FREEFIREB2E671A134D5CF0931B890B51889C3C4Q335",
+    "map_time": 150.0,
+    "delay_match": 5.0,
+    "rounds": 9999,
+    "bot_limit": 0,
+    "created_at": "2026-12-26 13:10:46",
+    "hist_joins": 1,
+    "hist_likes_ok": 1,
+    "hist_likes_fail": 0,
+    "hist_rounds": 1
+  }
+]

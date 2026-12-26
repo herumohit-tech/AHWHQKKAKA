@@ -13,19 +13,25 @@ AES_IV  = b'tru1*eN!tIC.b}j~'
 
 # The defaults below are the protocol values this build was captured with.
 # Every credential/endpoint can be overridden from the environment so a
-# deployment does not have to edit source (XNF_CLIENT_SECRET, XNF_APP_ID,
-# XNF_OAUTH_URL, XNF_MAJOR_LOGIN_URL, XNF_GETLOGIN_HOST, ...).
-CLIENT_SECRET   = _env("XNF_CLIENT_SECRET",
+# deployment does not have to edit source (STAR_CLIENT_SECRET, STAR_APP_ID,
+# STAR_OAUTH_URL, STAR_MAJOR_LOGIN_URL, STAR_GETLOGIN_HOST, ...).
+CLIENT_SECRET   = _env("STAR_CLIENT_SECRET",
                        "2ee44819e9b4598845141067b281621874d0d5d7af9d8f7e00c1e54715b7d1e3")
-APP_ID          = _env("XNF_APP_ID", "100067")
-OAUTH_URL       = _env("XNF_OAUTH_URL",
+APP_ID          = _env("STAR_APP_ID", "100067")
+OAUTH_URL       = _env("STAR_OAUTH_URL",
                        "https://100067.connect.garena.com/oauth/guest/token/grant")
-MAJOR_LOGIN_URL = _env("XNF_MAJOR_LOGIN_URL",
+MAJOR_LOGIN_URL = _env("STAR_MAJOR_LOGIN_URL",
                        "https://loginbp.ppmainecoonghj.com/MajorLogin")
-GETLOGIN_HOST   = _env("XNF_GETLOGIN_HOST", "clientbp.freefireind.in")
-CLIENT_VERSION  = _env("XNF_CLIENT_VERSION", "1.135.3")
-RELEASE_VERSION = _env("XNF_RELEASE_VERSION", "OB56")
-REGION          = _env("XNF_REGION", "IND")
+GETLOGIN_HOST   = _env("STAR_GETLOGIN_HOST", "clientbp.freefireind.in")
+CLIENT_VERSION  = _env("STAR_CLIENT_VERSION", "1.135.3")
+RELEASE_VERSION = _env("STAR_RELEASE_VERSION", "OB56")
+REGION          = _env("STAR_REGION", "IND")
+# Proxy settings (GitHub raw list -> auto-saved in proxies.json)
+PROXY_LIST_URL   = _env("STAR_PROXY_URL",
+                        "https://raw.githubusercontent.com/herumohit-tech/Sksiowwkw/refs/heads/main/proxi.txt")
+USE_PROXIES      = _env("STAR_USE_PROXIES", "1").lower() not in ("0", "false", "no", "off")
+PROXY_TCP_TUNNEL = _env("STAR_PROXY_TCP", "1").lower() not in ("0", "false", "no", "off")
+
 
 # TCP
 CONNECT_TIMEOUT = 15

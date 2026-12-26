@@ -16,11 +16,13 @@ from constants import (
     MATCH_START_HEX_STANDARD, MATCH_START_HEX_CRAFTLAND,
 )
 
+import proxy_manager as pm
+
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-# TLS certificate verification is ON by default. XNF_TLS_VERIFY=0 is only an
+# TLS certificate verification is ON by default. STAR_TLS_VERIFY=0 is only an
 # operator escape hatch for networks with a broken interception certificate.
-TLS_VERIFY = (os.environ.get("XNF_TLS_VERIFY", "1").strip().lower()
+TLS_VERIFY = (os.environ.get("STAR_TLS_VERIFY", "1").strip().lower()
               not in ("0", "false", "no", "off"))
 
 
@@ -59,15 +61,16 @@ _DOH_ENDPOINTS = (
 )
 _DOH_TIMEOUT = 6
 
-# ── Thread-local keep-alive HTTP session ────────────────────────────────
+# ── Thread-local keep-alive HTTP session + per-proxy isolated sessions ──
 _TLS = threading.local()
 
 
 def _http() -> requests.Session:
-    """One pooled Session per thread (64 keep-alive connections)."""
+    """One pooled Session per thread (used for direct/DoH calls)."""
     sess = getattr(_TLS, "session", None)
     if sess is None:
         sess = requests.Session()
+        sess.trust_env = False
         adapter = requests.adapters.HTTPAdapter(
             pool_connections=64, pool_maxsize=64)
         sess.mount("https://", adapter)
@@ -77,17 +80,44 @@ def _http() -> requests.Session:
     return sess
 
 
-def _request(method: str, url: str, **kwargs):
-    """HTTP request with one retry on transient network errors."""
+def make_proxy_session(proxy: str = None) -> requests.Session:
+    """Create an isolated requests.Session bound strictly to one proxy."""
+    sess = requests.Session()
+    sess.trust_env = False
+    if proxy:
+        sess.proxies = {"http": proxy, "https": proxy}
+    sess._star_proxy = proxy
+    return sess
+
+
+def _request(method: str, url: str, proxy: str = None, session: requests.Session = None, **kwargs):
+    """HTTP request supporting isolated proxy session (fast-fail on proxy errors)."""
     last = None
-    for attempt in range(2):
-        try:
-            return _http().request(method, url, **kwargs)
-        except (requests.ConnectionError, requests.Timeout) as exc:
-            last = exc
-            if attempt == 0:
-                time.sleep(0.4)
-    raise last
+    own_sess = False
+    if session is None and proxy:
+        session = make_proxy_session(proxy)
+        own_sess = True
+    is_proxied = bool(proxy or getattr(session, "_star_proxy", None))
+    # Proxied requests skip TLS verify only if proxy does MITM, or honor TLS_VERIFY
+    if is_proxied:
+        kwargs.setdefault("timeout", (6, 15))
+    attempts = 1 if is_proxied else 2
+    try:
+        target = session if session is not None else _http()
+        for attempt in range(attempts):
+            try:
+                return target.request(method, url, **kwargs)
+            except (requests.ConnectionError, requests.Timeout, requests.exceptions.ProxyError) as exc:
+                last = exc
+                if attempt + 1 < attempts:
+                    time.sleep(0.4)
+        raise last
+    finally:
+        if own_sess and session is not None:
+            try:
+                session.close()
+            except Exception:
+                pass
 
 
 def _doh_resolve_sync(host: str):
@@ -456,7 +486,10 @@ def pkt_auth3043(seq, account_id, match_id, key, mask, order_id, msg_key):
     return build_pkt(3043, body, key, mask, reliable=True, order_id=order_id,
                      send_option=2, flags=1, msg_key=msg_key)
 
-def _build_auth448(acc, mid, rc, rn):
+def _build_auth448(acc, mid, rc, rn, device=None):
+    dev_id = str((device or {}).get("udp_device_id") or UDP_DEVICE_ID)
+    dev_ip = str((device or {}).get("udp_client_ip") or UDP_CLIENT_IP)
+    dev_hash = str((device or {}).get("udp_device_hash") or UDP_DEVICE_HASH)
     o = bytearray()
     o += _wv(acc) + _wv(mid)
     o += bytes([0x01, 0x35])
@@ -465,19 +498,19 @@ def _build_auth448(acc, mid, rc, rn):
     o += _wv((len(b"IN") << 1)) + b"IN"
     o += bytes.fromhex("0002030001000004")
     o += _wv((len(CLIENT_VERSION) << 1)) + CLIENT_VERSION.encode()
-    o += _wv((len(UDP_DEVICE_ID) << 1)) + UDP_DEVICE_ID.encode()
+    o += _wv((len(dev_id) << 1)) + dev_id.encode()
     o += b"\x00" * 8
     o += _wv((len(rc) << 1)) + rc.encode()
     o += _wv((len(rn) << 1)) + rn.encode()
     o += bytes.fromhex(
         "000000000000000000000100000000000100000000000c00a0c5c7d7ebe598df110200")
-    o += _wv((len(UDP_CLIENT_IP) << 1)) + UDP_CLIENT_IP.encode()
-    o += _wv((len(UDP_DEVICE_HASH) << 1)) + UDP_DEVICE_HASH.encode()
+    o += _wv((len(dev_ip) << 1)) + dev_ip.encode()
+    o += _wv((len(dev_hash) << 1)) + dev_hash.encode()
     o += b"\x00"
     return bytes(o)
 
-def pkt_auth448(acc, mid, rc, rn, key, mask, order_id=2, msg_key=0x60):
-    body = _build_auth448(acc, mid, rc, rn)
+def pkt_auth448(acc, mid, rc, rn, key, mask, order_id=2, msg_key=0x60, device=None):
+    body = _build_auth448(acc, mid, rc, rn, device=device)
     return build_pkt(448, body, key, mask, reliable=True, order_id=order_id,
                      send_option=2, flags=1, msg_key=msg_key)
 
@@ -675,19 +708,21 @@ async def resolve_host(h):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  Login chain
+#  Login chain (1 ID = 1 Unique Device = 1 Proxy per play)
 # ═══════════════════════════════════════════════════════════════════════
-def _oauth(uid, pwd):
-    r = _request("POST", OAUTH_URL, headers={
-        "User-Agent": "GarenaMSDK/4.0.19P9(SM-M526B ;Android 13;en;IN;)",
+def _oauth(uid, pwd, proxy=None, device=None, session=None):
+    dev = device or {}
+    ua = dev.get("oauth_ua") or "GarenaMSDK/4.0.19P9(SM-M526B ;Android 13;en;IN;)"
+    r = _request("POST", OAUTH_URL, proxy=proxy, session=session, headers={
+        "User-Agent": ua,
         "Content-Type": "application/x-www-form-urlencoded",
     }, data={
         "uid": uid, "password": pwd, "response_type": "token",
         "client_type": "2", "client_secret": CLIENT_SECRET, "client_id": APP_ID,
-    }, timeout=20, verify=TLS_VERIFY)
+    }, timeout=(8, 18), verify=False if proxy else TLS_VERIFY)
     if r.status_code != 200:
         raise RuntimeError(f"OAuth HTTP {r.status_code}: {r.text[:200]}")
-    j = r.json()
+    j = pm.safe_json(r, "OAuth")
     oid, at = j.get("open_id"), j.get("access_token")
     if not oid or not at:
         raise RuntimeError(f"OAuth missing: {j}")
@@ -708,19 +743,26 @@ _DEVICE_BLOB = bytes.fromhex(
     "c4b0c0124e095c1299d39834640a60f8668a73856f8692e4a158038a88c9db92ba9db7b1477f5afe4ff2dd30dbb45c7e5bc9aaaeb5e5d986c191754635727ff6"
     "845b23365337d60553394a766a41648c6970db74488bd4ba17795bb36defdb2239204ee6a3d07abc")
 
-def _build_major(open_id, at, platform="4", region=REGION):
+def _build_major(open_id, at, platform="4", region=REGION, device=None):
     now = str(datetime.now())[:-7]
+    d = device or {}
     return _serialize({
         3: now, 4: "free fire", 5: 4, 7: CLIENT_VERSION,
-        8: "Android OS 10 / API-29 (QKQ1.190828.002)", 9: "Handheld",
-        10: "Vi India", 11: "CarrierDataNetwork", 12: 1080, 13: 2340, 14: "409",
-        15: "ARM64 FP ASIMD AES VMH | 3052 | 10", 16: 4086,
-        17: "Adreno (TM) 640", 18: "OpenGL ES 3.2 v1.r42p1",
-        19: "Google|34b05560-0abf-4641-bbfa-9f7f494c95ff",
-        20: "182.69.243.141", 21: "hi", 22: open_id, 23: str(platform),
-        24: "Handheld", 25: "MI 9 SE", 26: region.upper(),
-        29: at, 30: 1, 41: "Vi India", 42: "CarrierDataNetwork",
-        57: "1ac4b80ecf0478a44203bf8fac6120f5",
+        8: d.get("os", "Android OS 10 / API-29 (QKQ1.190828.002)"), 9: "Handheld",
+        10: d.get("carrier", "Vi India"), 11: d.get("net_type", "CarrierDataNetwork"),
+        12: int(d.get("width", 1080)), 13: int(d.get("height", 2340)),
+        14: str(d.get("dpi", "409")),
+        15: d.get("cpu", "ARM64 FP ASIMD AES VMH | 3052 | 10"),
+        16: int(d.get("ram_mb", 4086)),
+        17: d.get("gpu", "Adreno (TM) 640"),
+        18: d.get("gl_ver", "OpenGL ES 3.2 v1.r42p1"),
+        19: d.get("google_id", "Google|34b05560-0abf-4641-bbfa-9f7f494c95ff"),
+        20: d.get("client_ip", "182.69.243.141"),
+        21: d.get("lang", "hi"), 22: open_id, 23: str(platform),
+        24: "Handheld", 25: d.get("model", "MI 9 SE"), 26: str(region or REGION).upper(),
+        29: at, 30: 1,
+        41: d.get("carrier", "Vi India"), 42: d.get("net_type", "CarrierDataNetwork"),
+        57: d.get("device_md5", "1ac4b80ecf0478a44203bf8fac6120f5"),
         60: 84552, 61: 72757, 62: 4425, 63: 2992, 64: 72757,
         65: 84552, 66: 72757, 67: 84552, 73: 2,
         74: "/data/app/~~p7Uh_JDc-8hCjRgLvsaRqg==/com.garena.game.ffi-com74619==/lib/arm64",
@@ -760,9 +802,9 @@ def _extract_major(raw):
         return jwt, key, iv, acc, kts
     raise RuntimeError("JWT/keys not found in MajorLogin")
 
-def _major_login(open_id, at, region=None):
-    body = aes_enc(_build_major(open_id, at, "4", region=region or REGION))
-    r = _request("POST", MAJOR_LOGIN_URL, data=body, headers={
+def _major_login(open_id, at, region=REGION, proxy=None, device=None, session=None):
+    body = aes_enc(_build_major(open_id, at, "4", region=region, device=device))
+    r = _request("POST", MAJOR_LOGIN_URL, proxy=proxy, session=session, data=body, headers={
         "Host": "loginbp.ppmainecoonghj.com",
         "User-Agent": "UnityPlayer/2022.3.47f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
         "Accept": "*/*", "X-GA-SV": str(int(time.time())),
@@ -771,40 +813,32 @@ def _major_login(open_id, at, region=None):
         "Content-Type": "application/x-www-form-urlencoded",
         "X-Unity-Version": "2022.3.47f1",
         "Content-Length": str(len(body)),
-    }, timeout=30, verify=TLS_VERIFY)
+    }, timeout=(8, 22), verify=False if proxy else TLS_VERIFY)
     if r.status_code != 200:
         raise RuntimeError(f"MajorLogin HTTP {r.status_code}")
     return _extract_major(r.content)
 
-# GetLoginData host per game region (IND keeps the current deployment value).
-_REGION_GETLOGIN_HOSTS = {
-    "IND": GETLOGIN_HOST,
-    "BR": "client.us.freefiremobile.com",
-    "NA": "client.us.freefiremobile.com",
-    "SAC": "client.us.freefiremobile.com",
-    "US": "client.us.freefiremobile.com",
-}
-
-
-def _get_login_data(jwt, open_id, at, region=None):
-    host = GETLOGIN_HOST
-    if region:
-        host = _REGION_GETLOGIN_HOSTS.get(region.upper(),
-                                         "clientbp.ppmainecoonghj.com")
+def _get_login_data(jwt, open_id, at, region=REGION, proxy=None, device=None, session=None):
+    d = device or {}
     body = aes_enc(_serialize({
         3: time.strftime("%Y-%m-%d %H:%M:%S"),
-        4: "free fire", 5: 1, 7: "1.135.3",
-        8: "Android OS 10 / API-29 (QKQ1.190828.002/V12.0.3.0.QFBCNXM)",
+        4: "free fire", 5: 1, 7: CLIENT_VERSION,
+        8: d.get("os", "Android OS 10 / API-29 (QKQ1.190828.002/V12.0.3.0.QFBCNXM)"),
         9: "Handheld",
-        10: "Singtel", 11: "WIFI", 12: 1280, 13: 720, 14: "320",
-        15: "ARM64 FP ASIMD AES | 2256 | 8", 16: 5618,
-        17: "Mali-G610",
-        18: "OpenGL ES 3.2 v1.g12p0-01eac0.d80164e2f5b37cc3667103831c67a8c0",
-        19: "Google|c59691bd-9018-493a-9265-77e452c9685e",
-        20: "69.17.15.181", 21: "en", 22: open_id, 23: "4", 24: "Handheld",
-        25: "Xiaomi MI 9 SE",
-        29: at, 30: 1, 41: "Singtel", 42: "WIFI",
-        57: "7428b253defc164018c604a1ebbfebdf",
+        10: d.get("carrier", "Jio 4G"), 11: d.get("net_type", "WIFI"),
+        12: int(d.get("width", 1280)), 13: int(d.get("height", 720)),
+        14: str(d.get("dpi", "320")),
+        15: d.get("cpu", "ARM64 FP ASIMD AES | 2256 | 8"),
+        16: int(d.get("ram_mb", 5618)),
+        17: d.get("gpu", "Mali-G610"),
+        18: d.get("gl_ver", "OpenGL ES 3.2 v1.g12p0-01eac0.d80164e2f5b37cc3667103831c67a8c0"),
+        19: d.get("google_id", "Google|c59691bd-9018-493a-9265-77e452c9685e"),
+        20: d.get("client_ip", "69.17.15.181"),
+        21: d.get("lang", "en"), 22: open_id, 23: "4", 24: "Handheld",
+        25: d.get("model", "Xiaomi MI 9 SE"),
+        29: at, 30: 1,
+        41: d.get("carrier", "Jio 4G"), 42: d.get("net_type", "WIFI"),
+        57: d.get("device_md5", "7428b253defc164018c604a1ebbfebdf"),
         60: 51974, 61: 15445, 62: 2107, 64: 15573,
         65: 51974, 66: 15573, 67: 51974, 73: 1,
         74: "/data/app/com.garena.game.ffi-_qOqfEiPn62i770BVuEIqg==/lib/arm64", 76: 3, 77: "c36f629f511d029e451d306176defc22|/data/app/com.garena.game.ffi-_qOqfEiPn62i770BVuEIqg==/base.apk", 78: 3, 79: 2,
@@ -819,8 +853,8 @@ def _get_login_data(jwt, open_id, at, region=None):
         107: "1.caeafc5795425ebd",
         108: _DEVICE_BLOB,
     }))
-    r = _request("POST", f"https://{host}/GetLoginData", data=body, headers={
-        "Host": host,
+    r = _request("POST", f"https://{GETLOGIN_HOST}/GetLoginData", proxy=proxy, session=session, data=body, headers={
+        "Host": GETLOGIN_HOST,
         "User-Agent": "UnityPlayer/2022.3.47f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
         "Accept": "*/*", "X-GA-SV": str(int(time.time())),
         "Authorization": f"Bearer {jwt}", "X-GA": "v1 1",
@@ -828,7 +862,7 @@ def _get_login_data(jwt, open_id, at, region=None):
         "Content-Type": "application/x-www-form-urlencoded",
         "X-Unity-Version": "2022.3.47f1",
         "Content-Length": str(len(body)),
-    }, timeout=20, verify=TLS_VERIFY)
+    }, timeout=(8, 18), verify=False if proxy else TLS_VERIFY)
     if r.status_code != 200:
         raise RuntimeError(f"GetLoginData HTTP {r.status_code}")
     raw = r.content
@@ -845,14 +879,50 @@ def _get_login_data(jwt, open_id, at, region=None):
                     "nickname": to_str(_first(root, 4), "")}
     raise RuntimeError("no online_ip_port in GetLoginData")
 
-def login(uid, pwd, region=None):
-    oid, at = _oauth(uid, pwd)
-    jwt, key, iv, acc, kts = _major_login(oid, at, region=region)
-    gld = _get_login_data(jwt, oid, at, region=region)
-    host, port = gld["online"].rsplit(":", 1)
-    return {"jwt": jwt, "key": key, "iv": iv, "acc_id": acc, "kts": kts,
-            "host": host, "port": int(port),
-            "region": gld["region"], "nickname": gld["nickname"]}
+def login(uid, pwd, region=REGION, proxy=None, device=None, max_proxy_retries=10):
+    """Full login chain (OAuth -> MajorLogin -> GetLoginData) with 1 ID = 1 Device = 1 Proxy.
+
+    If a proxy fails/times out/429s, marks it bad and rotates to a fresh proxy automatically.
+    """
+    dev = device or pm.generate_device_profile(uid, region)
+    tried = set()
+    active_proxy = proxy if proxy is not None else (pm.acquire_proxy(uid) if pm.USE_PROXIES else None)
+    tries = max(1, int(max_proxy_retries)) if pm.USE_PROXIES else 1
+    last_exc = None
+
+    for attempt in range(tries):
+        if attempt > 0 and pm.USE_PROXIES:
+            active_proxy = pm.acquire_proxy(uid, exclude=tried)
+            if not active_proxy:
+                break
+        if active_proxy:
+            tried.add(active_proxy)
+        sess = make_proxy_session(active_proxy)
+        try:
+            oid, at = _oauth(uid, pwd, proxy=active_proxy, device=dev, session=sess)
+            jwt, key, iv, acc, kts = _major_login(oid, at, region=region, proxy=active_proxy, device=dev, session=sess)
+            gld = _get_login_data(jwt, oid, at, region=region, proxy=active_proxy, device=dev, session=sess)
+            host, port = gld["online"].rsplit(":", 1)
+            pm.mark_proxy_good(active_proxy)
+            return {
+                "jwt": jwt, "key": key, "iv": iv, "acc_id": acc, "kts": kts,
+                "host": host, "port": int(port),
+                "region": gld["region"], "nickname": gld["nickname"],
+                "proxy": active_proxy, "device": dev,
+            }
+        except Exception as exc:
+            last_exc = exc
+            if active_proxy and pm.is_proxy_error(exc):
+                pm.mark_proxy_bad(active_proxy)
+                warn(f"[{uid}] proxy fail ({pm.mask_proxy(active_proxy)}): {str(exc)[:90]} -> rotating proxy ({attempt + 1}/{tries})")
+                continue
+            raise
+        finally:
+            try:
+                sess.close()
+            except Exception:
+                pass
+    raise last_exc or RuntimeError("login failed across proxies")
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -911,24 +981,25 @@ async def tcp_heartbeat(writer, stop, s, interval=1.0):
 
 #  Workshop likes (Free Fire client API)
 # ═══════════════════════════════════════════════════════════════════════
-WORKSHOP_HOST_OVERRIDE = os.environ.get("XNF_WORKSHOP_HOST", "").strip()
+WORKSHOP_HOST_OVERRIDE = os.environ.get("STAR_WORKSHOP_HOST", "").strip()
 
 
 def workshop_host(region: str = "") -> str:
     """Workshop API host.
 
     Default is the established client host (clientbp.freefireind.in).
-    Set XNF_WORKSHOP_HOST to switch without a code change.
+    Set STAR_WORKSHOP_HOST to switch without a code change.
     """
     if WORKSHOP_HOST_OVERRIDE:
         return WORKSHOP_HOST_OVERRIDE
     return GETLOGIN_HOST
 
 
-def _workshop_headers(jwt: str, host: str = GETLOGIN_HOST) -> dict:
+def _workshop_headers(jwt: str, host: str = GETLOGIN_HOST, device: dict = None) -> dict:
+    ua = (device or {}).get("workshop_ua") or "Dalvik/2.1.0 (Linux; U; Android 13; A063 Build/TKQ1.221220.001)"
     return {
         "Host": host,
-        "User-Agent": "Dalvik/2.1.0 (Linux; U; Android 13; A063 Build/TKQ1.221220.001)",
+        "User-Agent": ua,
         "Accept": "*/*", "X-GA-SV": str(int(time.time())),
         "Authorization": f"Bearer {jwt}", "X-GA": "v1 1",
         "ReleaseVersion": RELEASE_VERSION,
@@ -941,7 +1012,8 @@ def _workshop_headers(jwt: str, host: str = GETLOGIN_HOST) -> dict:
 _WORKSHOP_AUTHOR_CACHE = {"ts": 0.0, "map": {}}
 
 
-def _workshop_author_lookup(jwt: str, map36: str, host: str = GETLOGIN_HOST):
+def _workshop_author_lookup(jwt: str, map36: str, host: str = GETLOGIN_HOST,
+                            proxy: str = None, device: dict = None):
     """Scan workshop lists for map36 -> numeric author id (entry field 2)."""
     now = time.time()
     cache = _WORKSHOP_AUTHOR_CACHE
@@ -950,9 +1022,9 @@ def _workshop_author_lookup(jwt: str, map36: str, host: str = GETLOGIN_HOST):
         for path in ("GetWorkshopLatestInfo", "GetWorkshopRecommendationInfo"):
             try:
                 body = aes_enc(_serialize({}))
-                r = _request("POST", f"https://{host}/{path}", data=body,
-                             headers=_workshop_headers(jwt, host),
-                             timeout=30, verify=TLS_VERIFY)
+                r = _request("POST", f"https://{host}/{path}", proxy=proxy, data=body,
+                             headers=_workshop_headers(jwt, host, device=device),
+                             timeout=20, verify=False if proxy else TLS_VERIFY)
                 if r.status_code != 200:
                     continue
                 root = parse_proto(r.content)
@@ -973,13 +1045,14 @@ def _workshop_author_lookup(jwt: str, map36: str, host: str = GETLOGIN_HOST):
     return cache["map"].get(str(map36))
 
 
-def _workshop_search(jwt: str, code6: str, host: str = GETLOGIN_HOST):
+def _workshop_search(jwt: str, code6: str, host: str = GETLOGIN_HOST,
+                     proxy: str = None, device: dict = None):
     """SearchWorkshopCode -> entry (f56 = map36, f2 = author id)."""
     try:
         body = aes_enc(_serialize({1: str(code6)}))
-        r = _request("POST", f"https://{host}/SearchWorkshopCode", data=body,
-                     headers=_workshop_headers(jwt, host), timeout=30,
-                     verify=TLS_VERIFY)
+        r = _request("POST", f"https://{host}/SearchWorkshopCode", proxy=proxy, data=body,
+                     headers=_workshop_headers(jwt, host, device=device), timeout=20,
+                     verify=False if proxy else TLS_VERIFY)
         if r.status_code != 200:
             return None
         root = parse_proto(r.content)
@@ -996,7 +1069,8 @@ def _workshop_search(jwt: str, code6: str, host: str = GETLOGIN_HOST):
     return None
 
 
-def _workshop_target(jwt: str, workshop_code: str, host: str):
+def _workshop_target(jwt: str, workshop_code: str, host: str,
+                     proxy: str = None, device: dict = None):
     """Normalise a workshop code and resolve (bare map id, author id)."""
     code = str(workshop_code or "").strip()
     if not code:
@@ -1013,30 +1087,31 @@ def _workshop_target(jwt: str, workshop_code: str, host: str):
 
     author = None
     if len(bare) == 6:
-        ent = _workshop_search(jwt, bare, host)
+        ent = _workshop_search(jwt, bare, host, proxy=proxy, device=device)
         if ent:
             bare = str(ent.get(56) or bare)
             if ent.get(2):
                 author = int(ent[2])
     if len(bare) == 36 and not author:
         try:
-            author = _workshop_author_lookup(jwt, bare, host)
+            author = _workshop_author_lookup(jwt, bare, host, proxy=proxy, device=device)
         except Exception:
             author = None
     return bare, author
 
 
 def _workshop_action(jwt: str, endpoint: str, workshop_code: str,
-                     host: str, scheme: str = "https") -> dict:
-    bare, author = _workshop_target(jwt, workshop_code, host)
+                     host: str, scheme: str = "https",
+                     proxy: str = None, device: dict = None) -> dict:
+    bare, author = _workshop_target(jwt, workshop_code, host, proxy=proxy, device=device)
     fields = {1: bare}
     if author:
         fields[2] = int(author)
     body = aes_enc(_serialize(fields))
-    headers = _workshop_headers(jwt, host)
+    headers = _workshop_headers(jwt, host, device=device)
     headers["Content-Length"] = str(len(body))
-    r = _request("POST", f"{scheme}://{host}/{endpoint}", data=body,
-                 headers=headers, timeout=30, verify=TLS_VERIFY)
+    r = _request("POST", f"{scheme}://{host}/{endpoint}", proxy=proxy, data=body,
+                 headers=headers, timeout=20, verify=False if proxy else TLS_VERIFY)
     if r.status_code != 200:
         hits = [h.decode("utf-8", "ignore")
                 for h in re.findall(rb"[\x20-\x7e]{6,}", r.content or b"")]
@@ -1049,14 +1124,17 @@ def _workshop_action(jwt: str, endpoint: str, workshop_code: str,
             "fields": sorted(parse_proto(r.content).keys())}
 
 
-def send_workshop_like(jwt: str, workshop_code: str, host: str = None) -> dict:
-    """POST /SendWorkshopLike with {1: bare map id, 2: author id}."""
+def send_workshop_like(jwt: str, workshop_code: str, host: str = None,
+                       proxy: str = None, device: dict = None) -> dict:
+    """POST /SendWorkshopLike with {1: bare map id, 2: author id} via session proxy."""
+    # If caller passed a region code like "IND" instead of a hostname, resolve host properly.
+    target_host = host if (host and "." in str(host)) else workshop_host(str(host or ""))
     return _workshop_action(jwt, "SendWorkshopLike", workshop_code,
-                            host or GETLOGIN_HOST)
+                            target_host, proxy=proxy, device=device)
 
 
-
-def send_workshop_api(jwt: str, workshop_code: str, api_url: str) -> dict:
+def send_workshop_api(jwt: str, workshop_code: str, api_url: str,
+                      proxy: str = None, device: dict = None) -> dict:
     """Call the admin-configured workshop Like API URL."""
     parts = urlsplit(str(api_url or "").strip())
     if parts.scheme not in ("http", "https") or not parts.netloc:
@@ -1065,4 +1143,4 @@ def send_workshop_api(jwt: str, workshop_code: str, api_url: str) -> dict:
     if not endpoint:
         raise RuntimeError("workshop API URL has no path")
     return _workshop_action(jwt, endpoint, workshop_code, parts.netloc,
-                            parts.scheme)
+                            parts.scheme, proxy=proxy, device=device)
