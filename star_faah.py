@@ -1866,64 +1866,64 @@ def create_guest_account(
             access_token, open_id, lang, reg, device_id,
             preferred_mbase=used_mbase, bind_region=reg, proxy=active_proxy,
         )
+
+        acc_id = ml_info["account_id"] or reg_acc_id or ""
+        mjwt = ml_info["jwt"]
+        lock = ml_info["lock_region"] or reg
+        client_url = region_client(reg)
+
+        _save_device_entry(uid, device_id, mip)
+        _save_device_entry(open_id, device_id, mip)
+
+        level = 1
+        exp = 0
+        final_nick = assigned_name or name
+        func_addrs = "" if reg == "IND" else "202.81.106.94:39699"
+        info_addrs = "" if reg == "IND" else "202.81.106.13:39801"
+
+        if active_mode:
+            _emit(f"[{reg}] Step 3/4: GetLoginData (ID={acc_id}, url={client_url}, profile={used_prof})...")
+            try:
+                ld = _post_getlogindata(
+                    mjwt, open_id, lang, reg, device_id, used_prof,
+                    client_ip=mip, server_url=ml_info.get("server_url") or client_url, proxy=active_proxy,
+                )
+                if ld.get("base_used"):
+                    client_url = ld["base_used"]
+                if ld.get("account_id"):
+                    acc_id = ld["account_id"]
+                if ld.get("nickname"):
+                    final_nick = ld["nickname"]
+                level = ld.get("level", 2)
+                exp = ld.get("exp", 48)
+                if ld.get("functional_addrs"):
+                    func_addrs = ld["functional_addrs"]
+                if ld.get("informational_addrs"):
+                    info_addrs = ld["informational_addrs"]
+            except Exception as ge_:
+                _emit(f"[{reg}] GetLoginData note: {str(ge_)[:100]}")
+                level = 2
+                exp = 48
+
+        _emit(f"[{reg}] Step 4/4: Applying Bio & 7-Step Equip (ID={acc_id})...")
+        equip_client = GarenaClient(client_ip=mip, proxy=active_proxy)
+        try:
+            equip_res = equip_client.run_bio_and_equip(mjwt, client_url, region=reg, bio_text=bio_text)
+        except Exception as eq_e:
+            _emit(f"[{reg}] Equip note: {str(eq_e)[:100]}")
+            equip_res = {
+                "bio": "", "bio_status": False,
+                "emote_id": Config.EMOTE_ID, "avatar_id": Config.AVATAR_ID,
+                "character_id": Config.CHARACTER_ID, "bag_id": "", "equip_status": {},
+            }
+        finally:
+            try:
+                equip_client.session.close()
+            except Exception:
+                pass
     finally:
         if own_proxy:
             pm.release_proxy(gen_key)
-
-    acc_id = ml_info["account_id"] or reg_acc_id or ""
-    mjwt = ml_info["jwt"]
-    lock = ml_info["lock_region"] or reg
-    client_url = region_client(reg)
-
-    _save_device_entry(uid, device_id, mip)
-    _save_device_entry(open_id, device_id, mip)
-
-    level = 1
-    exp = 0
-    final_nick = assigned_name or name
-    func_addrs = "" if reg == "IND" else "202.81.106.94:39699"
-    info_addrs = "" if reg == "IND" else "202.81.106.13:39801"
-
-    if active_mode:
-        _emit(f"[{reg}] Step 3/4: GetLoginData (ID={acc_id}, url={client_url}, profile={used_prof})...")
-        try:
-            ld = _post_getlogindata(
-                mjwt, open_id, lang, reg, device_id, used_prof,
-                client_ip=mip, server_url=ml_info.get("server_url") or client_url, proxy=active_proxy,
-            )
-            if ld.get("base_used"):
-                client_url = ld["base_used"]
-            if ld.get("account_id"):
-                acc_id = ld["account_id"]
-            if ld.get("nickname"):
-                final_nick = ld["nickname"]
-            level = ld.get("level", 2)
-            exp = ld.get("exp", 48)
-            if ld.get("functional_addrs"):
-                func_addrs = ld["functional_addrs"]
-            if ld.get("informational_addrs"):
-                info_addrs = ld["informational_addrs"]
-        except Exception as ge_:
-            _emit(f"[{reg}] GetLoginData note: {str(ge_)[:100]}")
-            level = 2
-            exp = 48
-
-    _emit(f"[{reg}] Step 4/4: Applying Bio & 7-Step Equip (ID={acc_id})...")
-    equip_client = GarenaClient(client_ip=mip, proxy=active_proxy)
-    try:
-        equip_res = equip_client.run_bio_and_equip(mjwt, client_url, region=reg, bio_text=bio_text)
-    except Exception as eq_e:
-        _emit(f"[{reg}] Equip note: {str(eq_e)[:100]}")
-        equip_res = {
-            "bio": "", "bio_status": False,
-            "emote_id": Config.EMOTE_ID, "avatar_id": Config.AVATAR_ID,
-            "character_id": Config.CHARACTER_ID, "bag_id": "", "equip_status": {},
-        }
-    finally:
-        try:
-            equip_client.session.close()
-        except Exception:
-            pass
 
     ts = now_str()
     return {

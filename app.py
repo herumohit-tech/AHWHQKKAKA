@@ -1208,11 +1208,11 @@ HTML_UI = """<!DOCTYPE html>
   <div id="p-px" class="pane">
     <div class="card">
       <div class="ch">
-        <div class="ct">GitHub Proxy Pool <small>1 ID = 1 Device = 1 Proxy (Auto-Rotate)</small></div>
+        <div class="ct">Generator Proxy Pool <small>GitHub Proxy (Gen Only · Match Play Direct)</small></div>
         <span id="pxBadge" class="pill p-live">ON</span>
       </div>
       <div class="f">
-        <label>GitHub Raw Proxy URL (saved to proxies.json)</label>
+        <label>GitHub Raw Proxy URL (used only for Account Gen)</label>
         <input id="pxUrl" class="m" />
       </div>
       <div class="mchips" style="margin-top:9px;">
@@ -1253,7 +1253,7 @@ HTML_UI = """<!DOCTYPE html>
     <div id="insChips" class="mchips"></div>
     <div class="tw" style="max-height:160px;overflow-y:auto;margin-bottom:9px;">
       <table>
-        <thead><tr><th>UID</th><th>Status</th><th>R</th><th>Device</th><th>Proxy</th></tr></thead>
+        <thead><tr><th>UID</th><th>Status</th><th>R</th><th>Nick</th><th>Reg</th></tr></thead>
         <tbody id="insBots"></tbody>
       </table>
     </div>
@@ -1340,7 +1340,7 @@ function render(st) {
   if (st.proxy) {
     const p = st.proxy;
     $('pxPill').className = 'pill ' + (p.enabled ? 'p-live' : 'p-idle');
-    $('pxPill').textContent = p.enabled ? `PX: ${p.usable}` : 'PX: OFF';
+    $('pxPill').textContent = p.enabled ? `GEN PX: ${p.usable}` : 'GEN PX: OFF';
     $('pxBadge').className = 'pill ' + (p.enabled ? 'p-live' : 'p-idle');
     $('pxBadge').textContent = p.enabled ? 'ON' : 'OFF';
     $('pTot').textContent = p.total;
@@ -1424,7 +1424,7 @@ function renderIns(m) {
     <span class="chip p">Likes <b>♥ ${lv.likes_ok} / ${m.hist_likes_ok}</b></span>
     <span class="chip c">Joins <b>${lv.total_joins} / ${m.hist_joins}</b></span>`;
   $('insBots').innerHTML = lv.bots?.length
-    ? lv.bots.map(b => `<tr><td class="m">${esc(b.uid)}</td><td><span class="pill ${b.status==='playing'?'p-live':(b.status==='connecting'?'p-stop':'p-idle')}">${esc(b.status)}</span></td><td class="m">${esc(b.round)}</td><td>${esc(b.device||b.nick||'-')}</td><td class="m">${esc(b.proxy||'-')}</td></tr>`).join('')
+    ? lv.bots.map(b => `<tr><td class="m">${esc(b.uid)}</td><td><span class="pill ${b.status==='playing'?'p-live':(b.status==='connecting'?'p-stop':'p-idle')}">${esc(b.status)}</span></td><td class="m">${esc(b.round)}</td><td>${esc(b.nick||'-')}</td><td>${esc(b.region||'-')}</td></tr>`).join('')
     : '<tr><td colspan="5" style="text-align:center;color:var(--muted);">No active bots</td></tr>';
   const t = $('insTerm');
   t.innerHTML = lv.logs?.length
