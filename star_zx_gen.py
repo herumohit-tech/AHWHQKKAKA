@@ -184,6 +184,14 @@ def _normalize_proxy(raw: str) -> Optional[str]:
 
 def load_proxies() -> List[str]:
     out: List[str] = []
+    try:
+        import proxy_manager as pm
+        if pm.USE_PROXIES:
+            for px in pm.load_proxies():
+                if px and px.startswith(("http://", "https://")) and px not in out:
+                    out.append(px)
+    except Exception:
+        pass
     for path in (PROXIES_FILE, PROXIES_ALT_FILE):
         if not os.path.exists(path):
             continue

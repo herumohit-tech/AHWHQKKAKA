@@ -30,6 +30,8 @@ PARENT_DIR = BASE_DIR.parent
 if str(PARENT_DIR) not in sys.path:
     sys.path.insert(0, str(PARENT_DIR))
 
+import proxy_manager as pm
+
 from star_constants import (  # noqa: E402
     MATCH_OPCODE, PRELOAD_HEX, CONNECT_TIMEOUT, PRELOAD_WAIT, MATCH_WAIT,
     TCP_HEARTBEAT, ENTITY_WAIT, PING_INTERVAL, IDLE_INTERVAL,
@@ -320,7 +322,8 @@ class Runner:
             except Exception:
                 pass
 
-    def _set_bot_state(self, uid: str, status: str, round_no: int = 0, nick: str = "", region: str = ""):
+    def _set_bot_state(self, uid: str, status: str, round_no: int = 0, nick: str = "",
+                       region: str = "", device: str = "", proxy: str = ""):
         uid_s = str(uid)
         with self._lock:
             if status == "playing":
@@ -339,6 +342,8 @@ class Runner:
                 "round": round_no or prev.get("round", 0),
                 "nick": nick or prev.get("nick", ""),
                 "region": region or prev.get("region", ""),
+                "device": device or prev.get("device", ""),
+                "proxy": proxy or prev.get("proxy", ""),
                 "ts": time.strftime("%H:%M:%S"),
             }
 
@@ -612,6 +617,13 @@ class Runner:
             self._like_executor = ThreadPoolExecutor(
                 max_workers=16,
                 thread_name_prefix=f"star-like-{self.user_id}")
+            if pm.USE_PROXIES:
+                await asyncio.to_thread(pm.load_proxies, False, lambda m: self.log("info", m))
+                pst = pm.proxy_stats()
+                if pst["usable"] > 0:
+                    self.log("ok", f"PROXY ON: {pst['usable']} usable (1 ID = 1 Device = 1 Proxy, rotates every play)")
+                else:
+                    self.log("warn", "PROXY pool empty — falling back to direct network")
             map_id, is_craftland = parse_map_code(self.map_code)
             self.raw_match_start = build_match_start(self.map_code)
             kind = "CRAFTLAND" if is_craftland else "BR"
@@ -846,26 +858,21 @@ class Runner:
                     return
 
     # ── one full match: TCP login chain + UDP join + keepalive ──
-    async def _login_account(self, acc: dict, uid: str) -> dict:
+    async def _login_account(self, acc: dict, uid: str, proxy=None, device=None) -> dict:
         # One process-wide OAuth budget across every map (see _GlobalLoginGate).
         await self._login_gate()
         try:
-            return await self._login_account_impl(acc, uid)
+            return await self._login_account_impl(acc, uid, proxy=proxy, device=device)
         finally:
             GLOBAL_LOGIN_GATE.release()
 
-    async def _login_account_impl(self, acc: dict, uid: str) -> dict:
+    async def _login_account_impl(self, acc: dict, uid: str, proxy=None, device=None) -> dict:
         try:
             loop = asyncio.get_running_loop()
             region = (acc.get("country") or acc.get("region") or self.region_override or "").strip().upper() or None
-            if region:
-                # Country-specific ID: route the login through its region.
-                s = await loop.run_in_executor(
-                    self._executor,
-                    partial(login, uid, acc["password"], region=region))
-            else:
-                s = await loop.run_in_executor(
-                    self._executor, login, uid, acc["password"])
+            s = await loop.run_in_executor(
+                self._executor,
+                partial(login, uid, acc["password"], region=region, proxy=proxy, device=device))
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -908,68 +915,75 @@ class Runner:
         return None, last_exc
 
     async def _play_round(self, acc: dict, uid: str, round_no: int):
-        self._set_bot_state(uid, "connecting", round_no=round_no, region=str(acc.get("region") or self.region_override or "IND"))
-        self.log("info", f"Round {round_no}: MATCH START...", uid)
-        s = self._sessions.get(uid)
-        fresh = False
-        if (s is None
-                or time.time() - float(s.get("_login_ts") or 0) > SESSION_TTL):
-            s = await self._login_account(acc, uid)
-            fresh = True
-            self.log("info", f"Round {round_no}: BOT LOGIN OK · "
-                             f"nick={s.get('nickname')!r}"
-                             f" region={s.get('region')}", uid)
-
-        match, last_tcp_exc = await self._tcp_with_retries(s)
-        if match is None and not fresh and not self.stopped:
-            # Cached MajorLogin session was rejected or expired. Get a fresh
-            # one once, then retry the TCP phase.
-            self._sessions.pop(uid, None)
-            s = await self._login_account(acc, uid)
-            fresh = True
-            self.log("info", f"Round {round_no}: FRESH LOGIN · "
-                             f"nick={s.get('nickname')!r}", uid)
-            match, last_tcp_exc = await self._tcp_with_retries(s)
-        if match is None:
-            self._sessions.pop(uid, None)
-            detail = f" ({last_tcp_exc})" if last_tcp_exc else ""
-            raise RuntimeError(f"no UDP server received{detail}")
-        if not self._first_match_logged:
-            # Immediate feedback: users used to stop the run because the
-            # JOINED line only appears after the UDP handshake.
-            self._first_match_logged = True
-            self.log("info", f"Round {round_no}: match server found - "
-                             "bots are joining now", uid)
-        if self.stopped:
-            raise StopRequested()
-
-        join_sem = self._join_sem
-        await join_sem.acquire()
-        released = [False]
-
-        def _release_join():
-            # Release the handshake slot the moment cmd=176 confirms (or on
-            # error) so 1000+ bots can be inside matches at the same time.
-            if not released[0]:
-                released[0] = True
-                join_sem.release()
+        reg_lbl = str(acc.get("country") or acc.get("region") or self.region_override or "IND").upper()
+        play_device = pm.generate_device_profile(uid, reg_lbl)
+        play_proxy = pm.acquire_proxy(uid) if pm.USE_PROXIES else None
+        px_masked = pm.mask_proxy(play_proxy)
+        self._set_bot_state(uid, "connecting", round_no=round_no, region=reg_lbl,
+                            device=play_device["model"], proxy=px_masked)
+        self.log("info", f"Round {round_no}: START · dev={play_device['model']} · px={px_masked}", uid)
 
         try:
-            joined = await self._udp_phase(match, uid, s, acc,
-                                           on_joined=_release_join)
-        except Exception:
-            self._sessions.pop(uid, None)
-            raise
+            # In Proxy Mode: fresh login with new unique device + new unique proxy every round!
+            s = None if pm.USE_PROXIES else self._sessions.get(uid)
+            fresh = False
+            if (s is None
+                    or time.time() - float(s.get("_login_ts") or 0) > SESSION_TTL):
+                s = await self._login_account(acc, uid, proxy=play_proxy, device=play_device)
+                fresh = True
+                active_px_m = pm.mask_proxy(s.get("proxy"))
+                active_dev = (s.get("device") or play_device).get("model", "")
+                self._set_bot_state(uid, "connecting", round_no=round_no,
+                                    nick=str(s.get("nickname") or ""),
+                                    region=str(s.get("region") or reg_lbl),
+                                    device=active_dev, proxy=active_px_m)
+                self.log("info", f"Round {round_no}: LOGIN OK · nick={s.get('nickname')!r} · {active_dev} · {active_px_m}", uid)
+
+            match, last_tcp_exc = await self._tcp_with_retries(s)
+            if match is None and not fresh and not self.stopped:
+                self._sessions.pop(uid, None)
+                s = await self._login_account(acc, uid, proxy=play_proxy, device=play_device)
+                fresh = True
+                self.log("info", f"Round {round_no}: FRESH LOGIN · nick={s.get('nickname')!r}", uid)
+                match, last_tcp_exc = await self._tcp_with_retries(s)
+            if match is None:
+                self._sessions.pop(uid, None)
+                detail = f" ({last_tcp_exc})" if last_tcp_exc else ""
+                raise RuntimeError(f"no UDP server received{detail}")
+            if not self._first_match_logged:
+                self._first_match_logged = True
+                self.log("info", f"Round {round_no}: match server found - bots joining", uid)
+            if self.stopped:
+                raise StopRequested()
+
+            join_sem = self._join_sem
+            await join_sem.acquire()
+            released = [False]
+
+            def _release_join():
+                if not released[0]:
+                    released[0] = True
+                    join_sem.release()
+
+            try:
+                joined = await self._udp_phase(match, uid, s, acc,
+                                               on_joined=_release_join)
+            except Exception:
+                self._sessions.pop(uid, None)
+                raise
+            finally:
+                _release_join()
+            if not joined:
+                self._sessions.pop(uid, None)
+                raise RuntimeError("join timeout (no cmd=176)")
+            self._count_join(uid)
+            # Send workshop like using this play's proxy + device
+            task = asyncio.create_task(self._send_workshop_like(s, uid))
+            self._like_tasks.add(task)
+            task.add_done_callback(self._like_tasks.discard)
         finally:
-            _release_join()
-        if not joined:
-            self._sessions.pop(uid, None)
-            raise RuntimeError("join timeout (no cmd=176)")
-        self._count_join(uid)
-        # always try workshop like
-        task = asyncio.create_task(self._send_workshop_like(s, uid))
-        self._like_tasks.add(task)
-        task.add_done_callback(self._like_tasks.discard)
+            # Release proxy lock so next play rotates to a brand new proxy & device
+            pm.release_proxy(uid)
 
     def _like_url_now(self) -> str:
         """Pick up a Likes upgrade instantly - no Stop/Start needed."""
@@ -998,23 +1012,20 @@ class Runner:
         loop = asyncio.get_running_loop()
         executor = self._like_executor or self._executor
         try:
+            s_proxy = s.get("proxy")
+            s_dev = s.get("device")
+            s_reg = s.get("region") or self.region_override
             if self.like_api_url:
-                if executor is not None:
-                    await loop.run_in_executor(
-                        executor,
-                        partial(send_workshop_api, s["jwt"], self.map_code,
-                                self.like_api_url))
-                else:
-                    await asyncio.to_thread(
-                        send_workshop_api, s["jwt"], self.map_code,
-                        self.like_api_url)
+                fn = partial(send_workshop_api, s["jwt"], self.map_code,
+                             self.like_api_url, proxy=s_proxy, device=s_dev)
             else:
-                # default like (no custom api url)
                 from star_protocol import send_workshop_like as _swl
-                if executor is not None:
-                    await loop.run_in_executor(executor, partial(_swl, s["jwt"], self.map_code))
-                else:
-                    await asyncio.to_thread(_swl, s["jwt"], self.map_code)
+                fn = partial(_swl, s["jwt"], self.map_code,
+                             region=s_reg, proxy=s_proxy, device=s_dev)
+            if executor is not None:
+                await loop.run_in_executor(executor, fn)
+            else:
+                await asyncio.to_thread(fn)
         except Exception as exc:
             self.likes_fail += 1
             self._emit_stat("like_fail")
@@ -1026,9 +1037,8 @@ class Runner:
         self.log("ok", "LIKE SENT ✅", uid)
 
     async def _tcp_phase(self, s: dict):
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(s["host"], s["port"]),
-            timeout=CONNECT_TIMEOUT)
+        reader, writer, _via_px = await pm.open_tcp_connection(
+            s["host"], s["port"], proxy=s.get("proxy"), timeout=CONNECT_TIMEOUT)
         fr = FrameReader(reader)
         hb_stop = asyncio.Event()
         hb_task = None
@@ -1212,7 +1222,10 @@ class Runner:
                 if on_joined is not None:
                     on_joined()
                 self.joined_uids.add(uid)
-                self._set_bot_state(uid, "playing", nick=str(s.get("nickname") or ""), region=str(s.get("region") or ""))
+                self._set_bot_state(uid, "playing", nick=str(s.get("nickname") or ""),
+                                    region=str(s.get("region") or ""),
+                                    device=str((s.get("device") or {}).get("model") or ""),
+                                    proxy=pm.mask_proxy(s.get("proxy")))
                 self._set_account(acc["id"], status="online", fail_streak=0,
                                   last_error=None)
                 try:

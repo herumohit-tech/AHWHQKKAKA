@@ -39,6 +39,8 @@ import urllib3
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad, unpad
 
+import proxy_manager as pm
+
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 try:
     import urllib3.util.connection as _u3_conn
@@ -698,9 +700,13 @@ def ua(region: str = "BD") -> str:
     return f"GarenaMSDK/4.0.44({model} ;Android {ver};{lang};{reg};app {APP_VERSION} {CLIENT_VERSION_CODE};)"
 
 
-def _make_session() -> requests.Session:
+def _make_session(proxy: Optional[str] = None) -> requests.Session:
     sess = requests.Session()
     sess.verify = False
+    sess.trust_env = False
+    if proxy:
+        sess.proxies = {"http": proxy, "https": proxy}
+    sess._star_proxy = proxy
     return sess
 
 
@@ -1063,14 +1069,15 @@ def _oauth_post(session: requests.Session, path: str, headers: dict, data: str):
     raise last_exc
 
 
-def _register_global_direct(reg: str, password: str, name: str) -> Tuple[str, str, str, Optional[str], str, str, str]:
+def _register_global_direct(reg: str, password: str, name: str,
+                            proxy: Optional[str] = None) -> Tuple[str, str, str, Optional[str], str, str, str]:
     """Phase 1: guest:register -> token:grant -> OB56 2-step MajorRegister -> ChooseNewbieChoice."""
     reg = str(reg or "BD").upper()
     ip_reg = LOGIN_REGION_OVERRIDES.get(reg, reg)
     lang = _lang_for(ip_reg)
     client_ip = region_client_ip(ip_reg)
     _register_gate()
-    session = _make_session()
+    session = _make_session(proxy=proxy)
     try:
         reg_payload = json.dumps(
             {"app_id": APP_ID, "client_type": 2, "password": password, "source": 2},
@@ -1087,7 +1094,7 @@ def _register_global_direct(reg: str, password: str, name: str) -> Tuple[str, st
             raise RuntimeError("rate limited (429)")
         if r.status_code != 200:
             raise RuntimeError(f"guest:register HTTP {r.status_code}")
-        j = r.json()
+        j = pm.safe_json(r, "guest:register")
         if j.get("code") != 0:
             raise RuntimeError(f"guest:register api_{j.get('code')}")
         uid = str(j["data"]["uid"])
@@ -1117,7 +1124,7 @@ def _register_global_direct(reg: str, password: str, name: str) -> Tuple[str, st
         r = _oauth_post(session, "/api/v2/oauth/guest/token:grant", th, tok_payload)
         if r.status_code != 200:
             raise RuntimeError(f"token:grant HTTP {r.status_code}")
-        j = r.json()
+        j = pm.safe_json(r, "token:grant")
         if j.get("code") != 0:
             raise RuntimeError(f"token:grant api_{j.get('code')}")
         access_token = j["data"]["access_token"]
@@ -1385,8 +1392,9 @@ def _post_choose_region(session, jwt: str, region: str, client_ip: Optional[str]
 def _majorlogin_lock(access_token: str, open_id: str, lang: str, reg: str,
                      device_id: str, preferred_mbase: Optional[str] = None,
                      client_ip: Optional[str] = None,
-                     bind_region: Optional[str] = None) -> Tuple[dict, str, str]:
-    session = _make_session()
+                     bind_region: Optional[str] = None,
+                     proxy: Optional[str] = None) -> Tuple[dict, str, str]:
+    session = _make_session(proxy=proxy)
     try:
         login_reg = LOGIN_REGION_OVERRIDES.get(reg, reg)
         client_ip = client_ip or region_client_ip(login_reg)
@@ -1416,7 +1424,8 @@ def _majorlogin_lock(access_token: str, open_id: str, lang: str, reg: str,
 def _post_getlogindata(jwt: str, open_id: str, lang: str, reg: str,
                        device_id: str, profile: str,
                        client_ip: Optional[str] = None,
-                       server_url: Optional[str] = None) -> dict:
+                       server_url: Optional[str] = None,
+                       proxy: Optional[str] = None) -> dict:
     """
     Priority order:
       1. Exact region client base (IND -> clientbp.freefireind.in,
@@ -1445,7 +1454,7 @@ def _post_getlogindata(jwt: str, open_id: str, lang: str, reg: str,
         client_ip or region_client_ip(login_reg), device_id, login_data=True,
     )
 
-    session = _make_session()
+    session = _make_session(proxy=proxy)
     last_err = "GetLoginData failed"
     try:
         for cbase in bases:
@@ -1494,8 +1503,9 @@ class GarenaClient:
     """Preserves all original GarenaClient methods + 3rd-script Bio & 7-Step Equip."""
 
     def __init__(self, session: Optional[requests.Session] = None,
-                 client_ip: Optional[str] = None):
-        self.session = session or _make_session()
+                 client_ip: Optional[str] = None,
+                 proxy: Optional[str] = None):
+        self.session = session or _make_session(proxy=proxy)
         self.session.verify = False
         self.client_ip = client_ip
 
@@ -1809,22 +1819,56 @@ def create_guest_account(
     custom_password: Optional[str] = None,
     active_mode: bool = True,
     bio_text: Optional[str] = None,
+    proxy: Optional[str] = None,
 ) -> dict:
     reg = str(region or "BD").upper()
     lang = _lang_for(reg)
     password = custom_password or build_password(prefix=password_prefix or PASSWORD_PREFIX)
     name = build_nickname(name_prefix or Config.NICK_PREFIX)
 
-    _emit(f"[{reg}] Step 1/4: Registering guest ({name})...")
-    uid, device_id, assigned_name, reg_acc_id, used_mbase, access_token, open_id = _register_global_direct(
-        reg, password, name
-    )
-    _emit(f"[{reg}] Step 2/4: Registered UID={uid} -> MajorLogin...")
+    gen_key = f"gen:{uuid.uuid4().hex[:8]}"
+    own_proxy = proxy is None and pm.USE_PROXIES
+    active_proxy = proxy
+    if own_proxy:
+        pm.load_proxies()
+        active_proxy = pm.acquire_proxy(gen_key)
 
-    ml_info, mip, used_prof = _majorlogin_lock(
-        access_token, open_id, lang, reg, device_id,
-        preferred_mbase=used_mbase, bind_region=reg,
-    )
+    tried = set()
+    reg_res = None
+    last_reg_e = None
+    reg_tries = 6 if own_proxy else 1
+    try:
+        for t_idx in range(reg_tries):
+            if t_idx > 0 and own_proxy:
+                active_proxy = pm.acquire_proxy(gen_key, exclude=tried)
+                if not active_proxy:
+                    break
+            if active_proxy:
+                tried.add(active_proxy)
+            _emit(f"[{reg}] Step 1/4: Registering guest ({name}) via {pm.mask_proxy(active_proxy)}...")
+            try:
+                reg_res = _register_global_direct(reg, password, name, proxy=active_proxy)
+                pm.mark_proxy_good(active_proxy)
+                break
+            except Exception as e:
+                last_reg_e = e
+                if active_proxy and pm.is_proxy_error(e):
+                    pm.mark_proxy_bad(active_proxy)
+                    continue
+                raise
+        if reg_res is None:
+            raise last_reg_e or RuntimeError("guest registration failed")
+
+        uid, device_id, assigned_name, reg_acc_id, used_mbase, access_token, open_id = reg_res
+        _emit(f"[{reg}] Step 2/4: Registered UID={uid} -> MajorLogin...")
+
+        ml_info, mip, used_prof = _majorlogin_lock(
+            access_token, open_id, lang, reg, device_id,
+            preferred_mbase=used_mbase, bind_region=reg, proxy=active_proxy,
+        )
+    finally:
+        if own_proxy:
+            pm.release_proxy(gen_key)
 
     acc_id = ml_info["account_id"] or reg_acc_id or ""
     mjwt = ml_info["jwt"]
@@ -1845,7 +1889,7 @@ def create_guest_account(
         try:
             ld = _post_getlogindata(
                 mjwt, open_id, lang, reg, device_id, used_prof,
-                client_ip=mip, server_url=ml_info.get("server_url") or client_url,
+                client_ip=mip, server_url=ml_info.get("server_url") or client_url, proxy=active_proxy,
             )
             if ld.get("base_used"):
                 client_url = ld["base_used"]
@@ -1865,7 +1909,7 @@ def create_guest_account(
             exp = 48
 
     _emit(f"[{reg}] Step 4/4: Applying Bio & 7-Step Equip (ID={acc_id})...")
-    equip_client = GarenaClient(client_ip=mip)
+    equip_client = GarenaClient(client_ip=mip, proxy=active_proxy)
     try:
         equip_res = equip_client.run_bio_and_equip(mjwt, client_url, region=reg, bio_text=bio_text)
     except Exception as eq_e:

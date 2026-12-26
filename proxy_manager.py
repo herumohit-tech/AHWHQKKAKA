@@ -42,7 +42,15 @@ except Exception:
     HAS_SOCKS = False
 
 BASE_DIR = Path(__file__).resolve().parent
-PROXIES_FILE = BASE_DIR / "proxies.json"
+_env_data = (os.environ.get("STAR_DATA_DIR") or "").strip()
+if _env_data:
+    DATA_DIR = Path(_env_data).resolve()
+elif Path("/data").is_dir() and os.access("/data", os.W_OK):
+    DATA_DIR = Path("/data")
+else:
+    DATA_DIR = BASE_DIR
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+PROXIES_FILE = DATA_DIR / "proxies.json"
 DEFAULT_PROXY_URL = "https://raw.githubusercontent.com/herumohit-tech/Sksiowwkw/refs/heads/main/proxi.txt"
 
 PROXY_LIST_URL = (os.environ.get("STAR_PROXY_URL") or "").strip() or DEFAULT_PROXY_URL

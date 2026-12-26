@@ -33,6 +33,7 @@ if str(BASE_DIR) not in sys.path:
 
 from flask import Flask, Response, jsonify, request, send_file
 
+import proxy_manager as pm
 import star_gen
 import star_protocol as proto
 import star_runner as runner_mod
@@ -56,7 +57,7 @@ OWNER_HANDLE = "@STAR_GMR"
 TG_CHANNEL = "@STAR_METHODE"
 YT_HANDLE = "@PVT_STAR"
 DEFAULT_BIO = "[b]IG:[FF3333]@STAR__GAMER067.[00BFFF]TG:@STAR_GMR"
-DEFAULT_MAP_CODE = "#FREEFIRE2301923385BA5EDA1994A786D0E97918Q249"
+DEFAULT_MAP_CODE = "#FREEFIREB2E671A134D5CF0931B890B51889C3C4Q335"
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024  # 25 MB
@@ -595,6 +596,18 @@ def _start_guest_gen(count: int, region: str, prefix: str = "STAR", bio_text: st
     return {"started": True, "count": count, "region": region}
 
 
+# Non-blocking GitHub proxy warm-up on boot (keeps Railway /health instant)
+def _warmup_proxies() -> None:
+    if pm.USE_PROXIES:
+        try:
+            pm.load_proxies(log_fn=lambda m: _glog("info", m))
+        except Exception as exc:
+            _glog("warn", f"Proxy warmup note: {exc}")
+
+
+threading.Thread(target=_warmup_proxies, name="StarProxyWarmup", daemon=True).start()
+
+
 # ═══════════════════════════════════════════════════════════════════════
 #  Flat API Routes (Same Root — Zero Subfolders)
 # ═══════════════════════════════════════════════════════════════════════
@@ -623,6 +636,12 @@ def api_state():
         "accounts_free": max(0, len(accounts) - totals["assigned_bots"]),
         "totals": totals,
         "maps": maps_list,
+        "proxy": {
+            **pm.proxy_stats(),
+            "enabled": pm.USE_PROXIES,
+            "url": pm.PROXY_LIST_URL,
+            "has_socks": pm.HAS_SOCKS,
+        },
         "generator": gen_snap,
         "logs": glogs,
         "default_bio": DEFAULT_BIO,
@@ -790,6 +809,28 @@ def api_accounts_generate_stop():
     return jsonify({"ok": True})
 
 
+@app.post("/api/proxies/refresh")
+def api_proxies_refresh():
+    data = request.get_json(silent=True) or {}
+    new_url = str(data.get("url") or "").strip()
+    if new_url:
+        pm.set_proxy_url(new_url)
+    try:
+        proxies = pm.download_proxies(url=pm.PROXY_LIST_URL, log_fn=lambda m: _glog("info", m))
+        return jsonify({"ok": True, "count": len(proxies), "stats": pm.proxy_stats(), "url": pm.PROXY_LIST_URL})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+
+
+@app.post("/api/proxies/toggle")
+def api_proxies_toggle():
+    data = request.get_json(silent=True) or {}
+    enabled = bool(data.get("enabled"))
+    pm.set_use_proxies(enabled)
+    _glog("info", f"Proxy Mode {'ENABLED' if enabled else 'DISABLED'}")
+    return jsonify({"ok": True, "enabled": enabled})
+
+
 # ═══════════════════════════════════════════════════════════════════════
 #  Compact Lovable-Style Dark Cyber UI (Embedded Single-File)
 # ═══════════════════════════════════════════════════════════════════════
@@ -870,7 +911,7 @@ HTML_UI = """<!DOCTYPE html>
 
   /* Segmented Lovable Tabs */
   .seg {
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px;
     background: var(--surface); border: 1px solid var(--border);
     padding: 4px; border-radius: 10px; margin-bottom: 10px;
   }
@@ -1021,8 +1062,9 @@ HTML_UI = """<!DOCTYPE html>
       </div>
     </div>
     <div class="hdr-r">
-      <button class="btn btn-g btn-xs" onclick="startAll()">▶ Start All</button>
-      <button class="btn btn-r btn-xs" onclick="stopAll()">■ Stop All</button>
+      <span id="pxPill" class="pill p-live" style="cursor:pointer;" onclick="tab('px', document.getElementById('t-px'))">PX: ...</span>
+      <button class="btn btn-g btn-xs" onclick="startAll()">▶ All</button>
+      <button class="btn btn-r btn-xs" onclick="stopAll()">■ Stop</button>
     </div>
   </div>
 
@@ -1054,7 +1096,8 @@ HTML_UI = """<!DOCTYPE html>
   <div class="seg">
     <button class="active" onclick="tab('maps', this)">Maps</button>
     <button onclick="tab('accs', this)">Accounts</button>
-    <button onclick="tab('gen', this)">Generator</button>
+    <button onclick="tab('gen', this)">Gen</button>
+    <button id="t-px" onclick="tab('px', this)">Proxy</button>
     <button onclick="tab('logs', this)">Console</button>
   </div>
 
@@ -1161,7 +1204,31 @@ HTML_UI = """<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- TAB 4: LOGS -->
+  <!-- TAB 4: PROXIES -->
+  <div id="p-px" class="pane">
+    <div class="card">
+      <div class="ch">
+        <div class="ct">GitHub Proxy Pool <small>1 ID = 1 Device = 1 Proxy (Auto-Rotate)</small></div>
+        <span id="pxBadge" class="pill p-live">ON</span>
+      </div>
+      <div class="f">
+        <label>GitHub Raw Proxy URL (saved to proxies.json)</label>
+        <input id="pxUrl" class="m" />
+      </div>
+      <div class="mchips" style="margin-top:9px;">
+        <span class="chip c">Total <b id="pTot">0</b></span>
+        <span class="chip g">Usable <b id="pUse">0</b></span>
+        <span class="chip">Active <b id="pAct">0</b></span>
+        <span class="chip p">Cooldown <b id="pBad">0</b></span>
+      </div>
+      <div style="margin-top:9px;display:flex;gap:6px;flex-wrap:wrap;">
+        <button class="btn btn-c" onclick="refreshPx()">↻ Download from GitHub</button>
+        <button class="btn" onclick="togglePx()">Toggle Proxy ON/OFF</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 5: LOGS -->
   <div id="p-logs" class="pane">
     <div class="card">
       <div class="ch">
@@ -1186,7 +1253,7 @@ HTML_UI = """<!DOCTYPE html>
     <div id="insChips" class="mchips"></div>
     <div class="tw" style="max-height:160px;overflow-y:auto;margin-bottom:9px;">
       <table>
-        <thead><tr><th>UID</th><th>Status</th><th>R</th><th>Nick</th><th>Reg</th></tr></thead>
+        <thead><tr><th>UID</th><th>Status</th><th>R</th><th>Device</th><th>Proxy</th></tr></thead>
         <tbody id="insBots"></tbody>
       </table>
     </div>
@@ -1218,7 +1285,7 @@ HTML_UI = """<!DOCTYPE html>
 <div id="toast"></div>
 
 <script>
-let ST = null, INS_ID = null, PAGE = 1;
+let ST = null, INS_ID = null, PAGE = 1, PX_URL_SET = false;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -1269,6 +1336,19 @@ function render(st) {
 
   $('sJoins').textContent = t.hist_joins;
   $('sJoinsSub').textContent = `Now: ${t.session_joins}`;
+
+  if (st.proxy) {
+    const p = st.proxy;
+    $('pxPill').className = 'pill ' + (p.enabled ? 'p-live' : 'p-idle');
+    $('pxPill').textContent = p.enabled ? `PX: ${p.usable}` : 'PX: OFF';
+    $('pxBadge').className = 'pill ' + (p.enabled ? 'p-live' : 'p-idle');
+    $('pxBadge').textContent = p.enabled ? 'ON' : 'OFF';
+    $('pTot').textContent = p.total;
+    $('pUse').textContent = p.usable;
+    $('pAct').textContent = p.active;
+    $('pBad').textContent = p.bad;
+    if (!PX_URL_SET && p.url) { $('pxUrl').value = p.url; PX_URL_SET = true; }
+  }
 
   // Maps
   const ml = $('mapList');
@@ -1344,7 +1424,7 @@ function renderIns(m) {
     <span class="chip p">Likes <b>♥ ${lv.likes_ok} / ${m.hist_likes_ok}</b></span>
     <span class="chip c">Joins <b>${lv.total_joins} / ${m.hist_joins}</b></span>`;
   $('insBots').innerHTML = lv.bots?.length
-    ? lv.bots.map(b => `<tr><td class="m">${esc(b.uid)}</td><td><span class="pill ${b.status==='playing'?'p-live':(b.status==='connecting'?'p-stop':'p-idle')}">${esc(b.status)}</span></td><td class="m">${esc(b.round)}</td><td>${esc(b.nick||'-')}</td><td>${esc(b.region||'-')}</td></tr>`).join('')
+    ? lv.bots.map(b => `<tr><td class="m">${esc(b.uid)}</td><td><span class="pill ${b.status==='playing'?'p-live':(b.status==='connecting'?'p-stop':'p-idle')}">${esc(b.status)}</span></td><td class="m">${esc(b.round)}</td><td>${esc(b.device||b.nick||'-')}</td><td class="m">${esc(b.proxy||'-')}</td></tr>`).join('')
     : '<tr><td colspan="5" style="text-align:center;color:var(--muted);">No active bots</td></tr>';
   const t = $('insTerm');
   t.innerHTML = lv.logs?.length
@@ -1447,6 +1527,26 @@ async function startGen() {
   } catch (e) { toast(e.message, true); }
 }
 async function stopGen() { await api('/api/accounts/generate/stop', {method:'POST'}); toast('Stopping generator...'); }
+async function refreshPx() {
+  toast('Downloading GitHub proxies...');
+  try {
+    const r = await api('/api/proxies/refresh', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({url: $('pxUrl').value.trim()})
+    });
+    toast(`Loaded ${r.count} proxies!`); poll();
+  } catch (e) { toast(e.message, true); }
+}
+async function togglePx() {
+  const next = !(ST?.proxy?.enabled);
+  try {
+    await api('/api/proxies/toggle', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({enabled: next})
+    });
+    toast('Proxy ' + (next ? 'ON' : 'OFF')); poll();
+  } catch (e) { toast(e.message, true); }
+}
 
 const dz = $('drop');
 dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag'); });
