@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Maintenance - {{ site.site_name }}{% endblock %}
+{% block head %}<meta http-equiv="refresh" content="20">{% endblock %}
+{% block body_class %}authBody{% endblock %}
+{% block fx %}
+<div class="authBg"><div class="authBgGlow g1"></div><div class="authBgGlow g2"></div><div class="authBgGlow g3"></div><div class="authVignette"></div></div>
+{% endblock %}
+{% block body %}
+<main class="authMain" style="align-items:center">
+  <div style="max-width:540px;margin:0 auto;text-align:center;padding:18px">
+    <div class="maint-ring">
+      <img class="maint-logo" src="{{ url_for('static', filename='logo.jpg') }}" alt="XNF CRAFTS">
+    </div>
+    <h1 style="font-family:Orbitron;margin:20px 0 8px">XNF <span class="grad">CRAFTS</span></h1>
+    <div class="chip pill-stopping" style="margin-bottom:14px;display:inline-block">🔧 Under maintenance</div>
+    <p class="mut" style="font-size:15px;line-height:1.7;max-width:460px;margin:0 auto">
+      {{ site.maintenance_message or 'XNF CRAFTS service is updating - please wait. We are improving and adding new features.' }}
+    </p>
+    <div class="maint-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+    <p class="mut small" style="margin-top:20px">This page refreshes itself every 20 seconds - the site opens as soon as the service is back.</p>
+  </div>
+</main>
+{% endblock %}

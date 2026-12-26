@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}Admin - {{ site.site_name }}{% endblock %}
+{% block head %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/admin.css') }}?v={{ asset_version }}">
+  <style>
+    /* Admin polish - one consistent look for every admin section. */
+    .adminShell .card {
+      border-radius: 18px;
+      border: 1px solid rgba(217, 179, 108, .16);
+      background: linear-gradient(165deg, #151514, #101010 58%, #131312);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05), 0 18px 44px rgba(0, 0, 0, .45);
+    }
+    .adminShell .cardHead {
+      display: flex; align-items: center; gap: 10px;
+      margin-bottom: 14px; padding-bottom: 12px;
+      border-bottom: 1px solid rgba(255, 255, 255, .06);
+    }
+    .adminShell .cardHead h3 {
+      font-family: 'Orbitron', sans-serif; font-size: 12.5px; font-weight: 800;
+      letter-spacing: .06em; text-transform: uppercase; color: #ecd29d; margin: 0;
+    }
+    .adminShell .cardHead .sp { flex: 1; }
+    .adminShell .kv {
+      display: flex; justify-content: space-between; gap: 12px;
+      padding: 8px 0; border-bottom: 1px dashed rgba(255, 255, 255, .05);
+      font-size: 13px;
+    }
+    .adminShell .kv:last-child { border-bottom: 0; }
+    .adminShell .kv > span:first-child { color: #8d887d; }
+    .adminShell .hint { color: #8d887d; }
+    .adminShell table tbody tr { transition: background .15s ease; }
+    .adminShell table tbody tr:hover { background: rgba(217, 179, 108, .05); }
+    .adminShell .stat, .adminShell .acard { border-radius: 14px; }
+    .adminShell .stat .n, .adminShell .acard .n, .adminShell .stat-card .stat-value {
+      font-family: 'Orbitron', sans-serif;
+    }
+    .adminShell .chip { border: 1px solid rgba(217, 179, 108, .2); }
+    .adminShell .tblwrap { border: 1px solid rgba(255, 255, 255, .06); border-radius: 14px; }
+    .adminShell .rowbtns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .ffSide .ffNavItem.active {
+      background: linear-gradient(90deg, rgba(217, 179, 108, .14), transparent);
+      border-left: 2px solid #d9b36c;
+    }
+    .ffSide .ffNavItem { border-left: 2px solid transparent; }
+  </style>
+{% endblock %}
+
+{% block body %}
+{% set path = request.path %}
+<header class="ffTop">
+  {% include "_logo.html" %}
+  <div class="ffTopRight">
+    <span class="livePill"><span class="dot"></span>ADMIN</span>
+    <a class="ffTopLink hideMobile" href="{{ url_for('home') }}">🏠 Home</a>
+    <span class="ffUser">
+      <span class="ffAvatar">{{ current_user.username[:1]|upper }}</span>
+      <span class="ffUserMeta"><b>{{ current_user.username }}</b><small>Administrator</small></span>
+    </span>
+    <form method="post" action="{{ url_for('logout') }}" class="inline-form">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn sm danger" type="submit">🚪 Sign out</button>
+    </form>
+  </div>
+</header>
+
+<div class="ffLayout">
+  <aside class="ffSide">
+    <a href="{{ url_for('admin_overview') }}" class="ffNavItem {{ 'active' if path == '/admin' }}"><span>⚡</span> Dashboard</a>
+    <a href="{{ url_for('admin_users') }}" class="ffNavItem {{ 'active' if path.startswith('/admin/users') }}"><span>👥</span> Users
+      {% if admin_counts.pending_users %}<span class="ffNavBadge">{{ admin_counts.pending_users }}</span>{% endif %}
+    </a>
+    <a href="{{ url_for('admin_submissions') }}" class="ffNavItem {{ 'active' if path.startswith('/admin/submissions') }}"><span>🗺</span> Map codes
+      {% if admin_counts.open_subs %}<span class="ffNavBadge">{{ admin_counts.open_subs }}</span>{% endif %}
+    </a>
+    <a href="{{ url_for('admin_pool') }}" class="ffNavItem {{ 'active' if path.startswith('/admin/pool') }}"><span>🆔</span> ID Pool</a>
+    <a href="{{ url_for('admin_guestgen') }}" class="ffNavItem {{ 'active' if path.startswith('/admin/guestgen') }}"><span>🧬</span> Guest Gen</a>
+    <a href="{{ url_for('admin_orders') }}" class="ffNavItem {{ 'active' if path.startswith('/admin/orders') }}"><span>💳</span> Orders</a>
+    <a href="{{ url_for('admin_backup') }}" class="ffNavItem {{ 'active' if path.startswith('/admin/backup') }}"><span>💾</span> Backup</a>
+    <a href="{{ url_for('admin_tickets') }}" class="ffNavItem {{ 'active' if path.startswith('/admin/tickets') }}"><span>🛟</span> Support</a>
+    <a href="{{ url_for('admin_admins') }}" class="ffNavItem {{ 'active' if path.startswith('/admin/admins') }}"><span>🛡</span> Admins</a>
+    <a href="{{ url_for('admin_logs') }}" class="ffNavItem {{ 'active' if path.startswith('/admin/logs') }}"><span>📜</span> Activity</a>
+    <a href="{{ url_for('admin_settings') }}" class="ffNavItem {{ 'active' if path.startswith('/admin/settings') }}"><span>⚙️</span> Settings</a>
+  </aside>
+
+  <div class="adminShell ffAdminMain">
+    <div class="topbar">
+      <h2>{% block crumb %}Admin{% endblock %}</h2>
+      <span class="sp"></span>
+      <a class="btn sm ghost" href="{{ url_for('dashboard') }}">📊 My dashboard</a>
+    </div>
+    {% block panel %}{% endblock %}
+  </div>
+</div>
+{% endblock %}

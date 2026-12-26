@@ -1,0 +1,248 @@
+{% extends "admin/base.html" %}
+{% block title %}ID Pool - Admin - XNF CRAFTS{% endblock %}
+{% block crumb %}ID Pool{% endblock %}
+
+{% block panel %}
+<div class="statsrow" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-bottom:18px">
+  <div class="stat"><div class="n">{{ stats.total }}</div><div class="l">Pool total</div></div>
+  <div class="stat"><div class="n stat-online">{{ stats.available }}</div><div class="l">Available</div></div>
+  <div class="stat"><div class="n">{{ stats.assigned }}</div><div class="l">Assigned</div></div>
+  <div class="stat"><div class="n stat-banned">{{ stats.banned }}</div><div class="l">Banned</div></div>
+  <div class="stat"><div class="n">{{ stats.invalid }}</div><div class="l">Invalid</div></div>
+</div>
+
+<div class="dash-grid">
+  <div class="dash-main">
+    <section class="card">
+      <div class="cardHead"><h3>📥 Bulk IDs (shared pool)</h3><span class="sp"></span>
+        <span class="chip">{{ total }} total · {{ batch }} per {{ rotation }}h</span>
+      </div>
+      <form method="post" action="{{ url_for('admin_pool') }}" enctype="multipart/form-data" class="stack-form">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <div>
+          <label class="f">📂 File</label>
+          <label class="file-drop">
+            <input type="file" name="accounts_file" accept=".json,.txt,application/json,text/plain">
+            <span class="file-drop-text">JSON ya TXT - lines: <span class="mono">uid password</span></span>
+          </label>
+        </div>
+        <div>
+          <label class="f" for="country">🌍 Country</label>
+          <select class="in" id="country" name="country">
+            {% for c in countries %}<option value="{{ c }}" {{ 'selected' if c == 'IND' }}>{{ c }}</option>{% endfor %}
+          </select>
+          <div class="hint" style="margin-top:6px">Uploaded IDs are added to this country.</div>
+        </div>
+        <div>
+          <label class="f" for="accounts_json">✍️ Or paste here</label>
+          <textarea class="in mono" id="accounts_json" name="accounts_json" rows="6" spellcheck="false"
+                    placeholder='[{"uid": "1234567890", "password": "pass"}]&#10;ya har line: 1234567890 pass'></textarea>
+        </div>
+        <div class="rowbtns">
+          <button class="btn" type="submit">💾 Add to pool</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="card">
+      <div class="cardHead"><h3>✅ Active plan users</h3><span class="sp"></span>
+        <span class="chip">{{ rows|length }} active</span>
+      </div>
+      {% if rows %}
+      <div class="tblwrap">
+        <table>
+          <thead><tr><th>User</th><th>Plan</th><th>Live IDs</th><th>Group</th><th>Banned</th><th>Points</th><th>Likes</th><th></th></tr></thead>
+          <tbody>
+            {% for r in rows %}
+            <tr>
+              <td><a href="{{ url_for('admin_user_detail', user_id=r.ent.user_id) }}">@{{ r.ent.username }}</a></td>
+              <td><span class="chip">{{ 'Green + Likes' if r.ent.has_like else 'Green Name' }}</span></td>
+              <td>{{ r.counts.live }} / {{ total }}</td>
+              <td>{{ r.group + 1 }}/{{ r.groups }}</td>
+              <td class="stat-banned">{{ r.counts.banned }}</td>
+              <td>{{ '{:,}'.format(r.points) }} / {{ '{:,}'.format(r.ent.target_points) }}</td>
+              <td>❤️ {{ r.ent.likes_total or 0 }}</td>
+              <td>
+                <form method="post" action="{{ url_for('admin_user_refill', user_id=r.ent.user_id) }}" class="inline-form">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                  <button class="btn sm ghost" type="submit">♻ Refill</button>
+                </form>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+        <p class="hint">No active plans yet. They appear here once a user buys one.</p>
+      {% endif %}
+    </section>
+
+    <section class="card">
+      <div class="cardHead"><h3>🔎 ID check (local MajorLogin)</h3><span class="sp"></span>
+        {% if check.running %}
+          <span class="chip pill-running">Running</span>
+        {% else %}
+          <span class="chip">Idle</span>
+        {% endif %}
+      </div>
+      <p class="hint" style="margin:0 0 12px">Local check: only a MajorLogin success keeps an ID - everything else is banned.</p>
+      <div class="kv"><span>Checked</span><strong>{{ stats.checked }} / {{ stats.total }}</strong></div>
+      <div class="kv"><span>Last auto check</span><strong class="small">{{ pool_last or 'never' }}</strong></div>
+      <div class="kv"><span>Next auto check</span><strong class="small">{{ pool_next }}</strong></div>
+      {% if check.running or check.total %}
+        <div style="margin:10px 0">
+          <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap" class="mut small">
+            <span id="check-timer">⏱ 0:00</span>
+            <span id="check-counts">{{ check.done }} / {{ check.total }} · OK {{ check.ok }} · Failed {{ check.failed }}</span>
+          </div>
+          <div style="height:8px;border-radius:6px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:6px">
+            <div id="check-bar" style="height:100%;width:{{ (100 * check.done // check.total) if check.total else 0 }}%;background:linear-gradient(90deg,#b8860b,#e8c15a);transition:width .4s"></div>
+          </div>
+        </div>
+      {% endif %}
+      {% if check.error %}<div class="hint stat-banned">{{ check.error }}</div>{% endif %}
+      <form method="post" action="{{ url_for('admin_pool_check') }}" style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <button class="btn" type="submit" name="mode" value="new" {{ 'disabled' if check.running or not stats.unchecked }}>
+          🔎 Check unchecked IDs ({{ stats.unchecked }})
+        </button>
+        <button class="btn ghost" type="submit" name="mode" value="all" {{ 'disabled' if check.running or not stats.total }}>
+          ♻ Re-check available IDs ({{ stats.available }})
+        </button>
+      </form>
+      <div class="rowbtns" style="margin-top:10px">
+        <form method="post" action="{{ url_for('admin_pool_purge') }}" class="inline-form">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <input type="hidden" name="what" value="invalid">
+          <button class="btn sm ghost" type="submit" {{ 'disabled' if not stats.invalid }}>🗑 Purge invalid ({{ stats.invalid }})</button>
+        </form>
+        <form method="post" action="{{ url_for('admin_pool_purge') }}" class="inline-form">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <input type="hidden" name="what" value="banned">
+          <button class="btn sm ghost" type="submit" {{ 'disabled' if not stats.banned }}>🗑 Purge banned ({{ stats.banned }})</button>
+        </form>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="cardHead"><h3>🌍 Country-wise IDs</h3><span class="sp"></span>
+        <span class="chip">{{ country_stats|length }} countries</span>
+      </div>
+      <div class="tblwrap">
+        <table>
+          <thead><tr><th>Country</th><th>Available</th><th>Assigned</th><th>Banned</th><th>Invalid</th><th>Pending</th><th>Total</th></tr></thead>
+          <tbody>
+            {% for code, d in country_stats.items() %}
+            <tr>
+              <td class="mono">{{ code }}</td>
+              <td class="stat-online">{{ d.available or 0 }}</td>
+              <td>{{ d.assigned or 0 }}</td>
+              <td class="stat-banned">{{ d.banned or 0 }}</td>
+              <td>{{ d.invalid or 0 }}</td>
+              <td>{{ d.pending or 0 }}</td>
+              <td>{{ d.total or 0 }}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="7" class="mut">No IDs in the pool yet.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="cardHead"><h3>⏳ Pending verification</h3><span class="sp"></span>
+        <span class="chip" id="pending-chip">{{ pending.total }}</span>
+      </div>
+      <p class="hint" style="margin:0 0 10px">IDs are checked before entering the pool. Only MajorLogin successes are added; network errors retry automatically.</p>
+      <div class="kv"><span>Waiting</span><strong id="pending-waiting">{{ pending.pending }}</strong></div>
+      {% if pending_state.running %}
+      <div style="margin:10px 0">
+        <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap" class="mut small">
+          <span id="pending-timer">⏱ 0:00</span>
+          <span id="pending-counts">0 / 0 · valid 0 · dead 0</span>
+        </div>
+        <div style="height:8px;border-radius:6px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:6px">
+          <div id="pending-bar" style="height:100%;width:0%;background:linear-gradient(90deg,#2dd4bf,#7dd3fc);transition:width .4s"></div>
+        </div>
+      </div>
+      {% endif %}
+    </section>
+  </div>
+
+  <aside class="dash-side">
+    <section class="card">
+      <div class="cardHead"><h3>💰 Orders</h3></div>
+      <div class="kv"><span>Paid orders</span><strong>{{ paid_orders.n }}</strong></div>
+      <div class="kv"><span>Revenue</span><strong>₹{{ paid_orders.total|int }}</strong></div>
+      <a class="btn sm ghost" style="width:100%;margin-top:12px" href="{{ url_for('admin_orders') }}">View all orders</a>
+    </section>
+    <section class="card">
+      <div class="cardHead"><h3>ℹ️ How the pool works</h3></div>
+      <p class="hint" style="margin:0">Each plan user holds {{ total }} IDs - {{ batch }} play and rotate every {{ rotation }}h. Banned IDs are auto-refilled; IDs return to the pool when the points target is complete.</p>
+    </section>
+  </aside>
+</div>
+
+{% if check.running or pending.total %}
+<script>
+(function () {
+  var url = "{{ url_for('admin_pool_check_status') }}";
+  var checkStarted = ({{ check.started_at or 0 }}) * 1000;
+  var pendingStarted = ({{ pending_state.started_at or 0 }}) * 1000;
+  var checkWasRunning = {{ 'true' if check.running else 'false' }};
+  var pendingWasRunning = {{ 'true' if pending_state.running else 'false' }};
+
+  function fmt(started) {
+    if (!started) return "⏱ 0:00";
+    var s = Math.max(0, Math.floor((Date.now() - started) / 1000));
+    return "⏱ " + Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  }
+  function tick() {
+    var c = document.getElementById("check-timer");
+    if (c) c.textContent = fmt(checkStarted);
+    var p = document.getElementById("pending-timer");
+    if (p) p.textContent = fmt(pendingStarted);
+    setTimeout(tick, 1000);
+  }
+  tick();
+
+  var poll = setInterval(async function () {
+    try {
+      var r = await fetch(url, {headers: {"Accept": "application/json"}});
+      var d = await r.json();
+      var counts = document.getElementById("check-counts");
+      if (counts) counts.textContent = d.done + " / " + d.total + " · OK " + d.ok + " · Failed " + d.failed;
+      var bar = document.getElementById("check-bar");
+      if (bar && d.total) bar.style.width = Math.round(100 * d.done / d.total) + "%";
+
+      var p = d.pending || {};
+      var ps = d.pending_stats || {};
+      if (p.running) {
+        pendingWasRunning = true;
+        if (p.started_at) pendingStarted = p.started_at * 1000;
+        var pc = document.getElementById("pending-counts");
+        if (pc) pc.textContent = p.done + " / " + p.total + " · valid " + p.valid + " · dead " + p.dead;
+        var pb = document.getElementById("pending-bar");
+        if (pb && p.total) pb.style.width = Math.round(100 * p.done / p.total) + "%";
+      }
+      if (d.running) checkWasRunning = true;
+      var w = document.getElementById("pending-waiting");
+      if (w) w.textContent = ps.pending || 0;
+      var chip = document.getElementById("pending-chip");
+      if (chip) chip.textContent = ps.total || 0;
+
+      // Reload exactly once when a running check finishes (no reload loop).
+      if ((!d.running && checkWasRunning) || (!p.running && pendingWasRunning)) {
+        clearInterval(poll);
+        window.location.reload();
+        return;
+      }
+      if (!d.running && !p.running && !(ps.pending > 0)) clearInterval(poll);
+    } catch (err) {}
+  }, 2500);
+})();
+</script>
+{% endif %}
+{% endblock %}

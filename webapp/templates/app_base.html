@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block body_class %}page-app{% endblock %}
+{% block body %}
+<header class="ffTop">
+  {% include "_logo.html" %}
+  <div class="ffTopRight">
+    {% if current_user.role == 'admin' %}
+      <a class="ffTopLink" href="{{ url_for('admin_overview') }}">🛡 Admin panel</a>
+    {% endif %}
+    <a class="ffTopLink hideMobile" href="{{ url_for('dashboard') }}">📊 Dashboard</a>
+    <a class="ffTopLink hideMobile" href="{{ url_for('plans') }}">💳 Plans</a>
+    <a class="ffTopLink hideMobile" href="{{ url_for('support') }}">🛟 Support</a>
+    <span class="ffUser">
+      <img src="{{ url_for('static', filename='logo.jpg') }}" alt=""
+           style="width:30px;height:30px;border-radius:50%;object-fit:cover;border:1px solid rgba(255,255,255,.18)">
+      <span class="ffUserMeta"><b>{{ current_user.username }}</b><small>{{ current_user.role|capitalize }}</small></span>
+    </span>
+    <form method="post" action="{{ url_for('logout') }}" class="inline-form">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn sm danger" type="submit">🚪 Sign out</button>
+    </form>
+  </div>
+</header>
+
+<main class="wrap" style="padding-top:26px">
+  {% block app %}{% endblock %}
+</main>
+{% endblock %}

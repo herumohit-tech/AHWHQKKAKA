@@ -1,0 +1,13 @@
+{
+  "host": "0.0.0.0",
+  "port": 8080,
+  "secret_key": "ea23ce9d63af49d43822cd862db376cd1632b8480921da1a0365c2348882669c",
+  "admin_user": "XNF",
+  "admin_pass": "XNF77GEN",
+  "default_limit": 500,
+  "max_threads": 150,
+  "max_batch": 100000,
+  "allow_register": true,
+  "bio_enabled": false,
+  "bio_text": ""
+}

@@ -1,0 +1,335 @@
+{% extends "app_base.html" %}
+{% block title %}Dashboard - XNF CRAFTS{% endblock %}
+
+{% block app %}
+<div class="topbar">
+  <h2>Welcome back, <span class="grad">{{ current_user.username }}</span></h2>
+  <span class="sp"></span>
+  <span class="chip">{{ current_user.status|statuslabel }}</span>
+</div>
+
+{% if not is_admin %}
+<section class="card" style="margin-bottom:18px;border-color:rgba(212,175,55,.4)">
+  <div class="cardHead">
+    <h3>💳 Plan</h3>
+    <span class="sp"></span>
+    {% if plan %}<span class="chip pill-running">Active</span>
+    {% else %}<span class="chip pill-cancelled">No plan</span>{% endif %}
+  </div>
+  {% if plan %}
+    <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin:2px 0 12px">
+      <div style="min-width:130px">
+        <div style="font-family:Inter,system-ui,sans-serif;font-weight:900;font-size:28px;line-height:1.1">{{ '{:,}'.format(plan_points) }}</div>
+        <div class="mut small">of {{ '{:,}'.format(plan_target) }} points</div>
+      </div>
+      <div style="flex:1;min-width:180px">
+        <div style="height:12px;border-radius:8px;background:rgba(255,255,255,.08);overflow:hidden">
+          <div style="height:100%;width:{{ (100 * plan_points // plan_target) if plan_target else 0 }}%;background:linear-gradient(90deg,#b8860b,#e8c15a)"></div>
+        </div>
+        <div class="mut small" style="margin-top:5px">
+          {{ (100 * plan_points // plan_target) if plan_target else 0 }}% complete ·
+          {{ '{:,}'.format([plan_target - plan_points, 0]|max) }} points left ·
+          {{ 'Green Name with Likes' if plan.has_like else 'Green Name' }}
+        </div>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;margin-bottom:12px">
+      <div class="stat" style="padding:12px 10px"><div class="n" style="font-size:18px">{{ plan_live }}/{{ plan_total }}</div><div class="l">IDs</div></div>
+      <div class="stat" style="padding:12px 10px"><div class="n" style="font-size:18px">{{ plan_group + 1 }}/{{ plan_groups }}</div><div class="l">Group</div></div>
+      <div class="stat" style="padding:12px 10px"><div class="n" style="font-size:18px">{{ plan_batch }}</div><div class="l">Bots / group</div></div>
+      <div class="stat" style="padding:12px 10px"><div class="n" style="font-size:18px">{{ plan_next or 'on launch' }}</div><div class="l">Next rotation</div></div>
+      {% if plan.has_like %}
+        <div class="stat" style="padding:12px 10px"><div class="n" style="font-size:18px" id="like-count">{{ likes }}</div><div class="l">Likes sent</div></div>
+      {% endif %}
+    </div>
+    {% if active_runs %}
+      <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px">
+        {% for r in active_runs %}
+          <div class="hint" style="margin:0;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <span class="mono">🔴 {{ r.map_code }}</span>
+            <span>{{ playing.get(r.job_id, 0) }}/{{ r.total_bots }} playing · {{ r.points or 0 }} pts</span>
+          </div>
+        {% endfor %}
+      </div>
+    {% endif %}
+    {% if plan.tutorial_ack %}
+      <div class="hint">✅ Guide confirmed · <a href="{{ url_for('tutorial') }}">watch again</a></div>
+    {% else %}
+      <div class="ffNotice" style="margin-top:4px">⚠ Before starting, watch the <a href="{{ url_for('tutorial') }}"><b>guide video</b></a> and build your map - otherwise you will not earn points.</div>
+    {% endif %}
+    {% if not plan.has_like %}
+      <form method="post" action="{{ url_for('plans_upgrade') }}" style="margin-top:12px">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <button class="btn" style="width:100%" type="submit">⭐ Upgrade to Likes · ₹{{ upgrade_price|int }}</button>
+      </form>
+    {% endif %}
+  {% elif last_plan and last_plan.status == 'completed' %}
+    <div style="text-align:center;padding:8px 0 12px">
+      <div style="font-size:34px">🎉</div>
+      <h3 style="font-family:Orbitron;margin:6px 0">CONGRATULATIONS</h3>
+      <p class="mut" style="margin:0">You reached {{ '{:,}'.format(plan_target) }} points - all bots stopped and the IDs went back to the pool.</p>
+    </div>
+    <a class="btn" style="width:100%" href="{{ url_for('plans') }}">🔁 Buy again</a>
+  {% else %}
+    <p class="hint" style="margin:0 0 10px">Buy a plan to start - 600 IDs are assigned from the pool. Green Name ₹500 · Green Name with Likes ₹700.</p>
+    <a class="btn" href="{{ url_for('plans') }}">Buy a plan</a>
+  {% endif %}
+</section>
+{% endif %}
+
+<div class="bot-stats statsrow" id="bot-stats" data-status-url="{{ url_for('api_bots_status') }}">
+  <div class="stat"><div class="n" id="stat-total">{{ bot.total }}</div><div class="l">Total IDs</div></div>
+  <div class="stat"><div class="n stat-online" id="stat-online">{{ bot.online }}</div><div class="l">Playing</div></div>
+  <div class="stat"><div class="n" id="stat-idle">{{ bot.idle }}</div><div class="l">Online</div></div>
+  <div class="stat"><div class="n stat-banned" id="stat-banned">{{ bot.banned }}</div><div class="l">Banned</div></div>
+  <div class="stat"><div class="n" id="stat-offline">{{ bot.offline }}</div><div class="l">Offline</div></div>
+</div>
+
+{% if bot.total %}
+<div class="card" style="margin-top:12px;padding:14px 16px">
+  <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap" class="small">
+    <span>🤖 <b>JWT check</b> (1h): {{ jwt_checked }} / {{ bot.total }}</span>
+    <span class="mut">Last {{ jwt_last or 'never' }} · Next auto (hourly)</span>
+  </div>
+  <div style="height:8px;border-radius:6px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:8px">
+    <div style="height:100%;width:{{ (100 * jwt_checked // bot.total) if bot.total else 0 }}%;background:linear-gradient(90deg,#2dd4bf,#7dd3fc)"></div>
+  </div>
+</div>
+{% endif %}
+
+{% set job_status = job.status if job else '' %}
+{% set queued = job_status in ('queued', 'starting') %}
+<div class="dash-grid" style="margin-top:20px">
+  <div class="dash-main">
+    <!-- map + match settings -->
+    <section class="card">
+      <div class="cardHead">
+        <h3>🎯 Map &amp; Match</h3>
+        <span class="sp"></span>
+        <span class="chip {{ 'pill-stopping' if stopping else ('pill-running' if running else 'pill-cancelled') }}" id="run-pill">
+          {{ 'Stopping…' if stopping else ('Queued…' if queued else ('Running' if running else 'Idle')) }}
+        </span>
+      </div>
+
+      {% if running or stopping %}
+<form method="post" action="{{ url_for('bots_restart') }}" class="stack-form" style="margin-top:8px">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <button class="btn ghost sm" type="submit" title="Restart on same map code">♻ Restart</button>
+      </form>
+{% endif %}
+<form method="post" action="{{ url_for('bots_start') }}" class="stack-form" id="start-form">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <div>
+          <label class="f" for="map_code">🗺 Map ID</label>
+          <input class="in mono" id="map_code" name="map_code" required spellcheck="false"
+                 value="{{ run.map_code if run and run.status in ('queued', 'running', 'starting', 'stopping') else '' }}"
+                 placeholder="068B6C8B700BE9C165760D65AED88604Q465 or B01013">
+          <div class="hint" style="margin-top:6px">6-char BR code · 36-char Craftland ID · #FREEFIRE&lt;id&gt;</div>
+          <div class="hint" id="active-maps" style="margin-top:6px"></div>
+        </div>
+
+        <div>
+          <label class="f" for="country">🌍 Country</label>
+          <select class="in" id="country" name="country"
+                  data-counts="{{ country_counts|tojson|forceescape }}">
+            {% for c in countries %}
+            <option value="{{ c }}" {{ 'selected' if c == 'IND' }}>{{ c }}</option>
+            {% endfor %}
+          </select>
+          <div class="hint" id="country-note" style="margin-top:6px"></div>
+        </div>
+
+        {% if is_admin %}
+        <div class="form-grid-3">
+          <div>
+            <label class="f" for="match_time">⏱ Match time (sec)</label>
+            <input class="in" id="match_time" name="match_time" type="number" min="10" max="7200" step="1"
+                   value="{{ run.match_time|int if run and run.status in ('running', 'starting') else 150 }}">
+          </div>
+          <div>
+            <label class="f" for="delay">⏳ Delay between matches</label>
+            <input class="in" id="delay" name="delay" type="number" min="0" max="3600" step="1"
+                   value="{{ run.delay|int if run and run.status in ('running', 'starting') else 5 }}">
+          </div>
+          <div>
+            <label class="f" for="rounds">🔁 Rounds</label>
+            <input class="in" id="rounds" name="rounds" type="number" min="1" max="100000" step="1"
+                   value="{{ run.rounds if run and run.status in ('running', 'starting') else 3000 }}">
+          </div>
+        </div>
+
+        <details>
+          <summary class="mut" style="cursor:pointer;font-weight:700;font-size:12px">+ Advanced</summary>
+          <div style="margin-top:10px">
+            <label class="f" for="concurrency">⚡ Max parallel bots</label>
+            <input class="in" id="concurrency" name="concurrency" type="number" min="1"
+                   max="100000" step="1"
+                   value="{{ bot.total if bot.total else 1 }}">
+            <div class="hint" style="margin-top:6px">Default: all uploaded IDs at once. Members can also go up to 100000 parallel bots. Lower the number if you want fewer at a time.</div>
+          </div>
+        </details>
+        {% endif %}
+
+        <div class="rowbtns" style="margin-top:4px">
+          <button class="btn" id="start-btn" type="submit"
+                  data-start-btn
+                  data-blocked="{{ '1' if bot.total == 0 or current_user.status != 'approved' or (not is_admin and not plan) else '0' }}"
+                  {{ 'disabled' if running or stopping or bot.total == 0 or current_user.status != 'approved' or (not is_admin and not plan) }}>
+            ▶ Start match
+          </button>
+          <button class="btn danger" id="stop-btn" type="submit"
+                  formaction="{{ url_for('bots_stop') }}" formnovalidate
+                  data-stop-btn {{ 'disabled' if not running }}>
+            ■ Stop
+          </button>
+          <button class="btn sm ghost" type="submit"
+                  formaction="{{ url_for('bots_refill') }}" formnovalidate>♻ Refill IDs</button>
+          {% if is_admin %}
+            <label style="display:flex;align-items:center;gap:8px">
+              <span class="small">Map par likes:</span>
+              <select class="in" name="send_likes" style="max-width:110px;padding:8px 10px">
+                <option value="on" selected>Yes</option>
+                <option value="off">No</option>
+              </select>
+            </label>
+          {% endif %}
+          {% if not is_admin and not plan %}
+            <a class="btn sm ghost" href="{{ url_for('plans') }}">💳 Buy a plan first</a>
+          {% elif not is_admin and bot.total == 0 %}
+            <span class="hint">Waiting for IDs to be assigned from the admin pool.</span>
+          {% elif is_admin and bot.total == 0 %}
+            <span class="hint">No IDs assigned yet - add IDs to the pool first.</span>
+          {% endif %}
+        </div>
+      </form>
+    </section>
+
+    <!-- admin multi-map run -->
+    {% if is_admin %}
+    <section class="card">
+      <div class="cardHead">
+        <h3>🗺 Multi-map run</h3>
+        <span class="sp"></span>
+        <span class="chip">admin</span>
+      </div>
+      <form method="post" action="{{ url_for('bots_start_multi') }}" class="stack-form">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <div>
+          <label class="f">Map IDs</label>
+          <div id="multi-rows" style="display:flex;flex-direction:column;gap:8px">
+            <div class="multi-row" style="display:flex;gap:8px;align-items:center">
+              <input class="in mono" name="map_id" placeholder="B01013" spellcheck="false" style="flex:1">
+              <select class="in" name="map_likes" style="max-width:120px;padding:8px 10px">
+                <option value="on" selected>Likes: Yes</option>
+                <option value="off">Likes: No</option>
+              </select>
+              <button class="btn sm ghost remove-map" type="button" title="Remove">✕</button>
+            </div>
+          </div>
+          <div class="rowbtns" style="margin-top:8px">
+            <button class="btn sm ghost" type="button" id="add-map-row">➕ Add Map</button>
+          </div>
+          <div class="hint" style="margin-top:6px">{{ multi_bots }} bots per map · each map gets its own {{ '{:,}'.format(multi_points) }} points task · auto-stop at the target. Free IDs needed: {{ multi_bots }} × maps.</div>
+        </div>
+        <div class="form-grid-3">
+          <div>
+            <label class="f" for="multi_match_time">⏱ Match time (sec)</label>
+            <input class="in" id="multi_match_time" name="match_time" type="number" min="10" max="7200" value="150">
+          </div>
+          <div>
+            <label class="f" for="multi_delay">⏳ Delay</label>
+            <input class="in" id="multi_delay" name="delay" type="number" min="0" max="3600" value="5">
+          </div>
+        </div>
+        <div class="rowbtns">
+          <button class="btn" type="submit">🚀 Start maps</button>
+        </div>
+      </form>
+
+      {% if active_runs %}
+      <div class="tblwrap" style="margin-top:14px">
+        <table>
+          <thead><tr><th>Map</th><th>Playing</th><th>Likes</th><th>Points</th></tr></thead>
+          <tbody>
+            {% for r in active_runs %}
+            <tr>
+              <td class="mono small">{{ r.map_code }}</td>
+              <td class="mono small">{{ playing.get(r.job_id, 0) }}/{{ r.total_bots }}</td>
+              <td class="small">❤️ {{ likes_by_run.get(r.job_id, 0) }}</td>
+              <td class="mono small">{{ r.points or 0 }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    <!-- live logs -->
+    <section class="card">
+      <div class="cardHead">
+        <h3>📜 Live Logs</h3>
+        <span class="sp"></span>
+        <span class="chip"><span class="dot"></span> live</span>
+        <form method="post" action="{{ url_for('bots_logs_clear') }}" class="inline-form">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <button class="btn sm ghost" type="submit">Clear</button>
+        </form>
+      </div>
+      <div class="term-head">XNF CRAFTS POINTS</div>
+      <div class="term" id="bot-console" data-logs-url="{{ url_for('api_bots_logs') }}"></div>
+    </section>
+  </div>
+
+  <aside class="dash-side">
+    <section class="card" style="text-align:center">
+      <img src="{{ url_for('static', filename='logo.jpg') }}" alt="XNF CRAFTS"
+           style="width:64px;height:64px;border-radius:50%;object-fit:cover;margin:0 auto 10px;display:block;border:1px solid rgba(255,255,255,.18)">
+      <h3 style="font-family:Orbitron;font-size:16px;margin:0 0 4px">{{ current_user.username }}</h3>
+      <p class="mut small" style="margin:0 0 12px">{{ current_user.email or 'No email added' }}</p>
+      <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-bottom:14px">
+        <span class="chip">{{ current_user.status|statuslabel }}</span>
+        <span class="chip">{{ current_user.role|capitalize }}</span>
+      </div>
+      <div style="text-align:left">
+        <div class="kv"><span>Member since</span><span>{{ current_user.created_at|dt }}</span></div>
+        <div class="kv"><span>Last login</span><span>{{ current_user.last_login|dt if current_user.last_login else 'First visit' }}</span></div>
+      </div>
+      <a class="btn sm ghost" style="width:100%;margin-top:12px" href="{{ url_for('account') }}">⚙️ Account settings</a>
+    </section>
+  </aside>
+</div>
+
+{% if is_admin %}
+<script>
+(function () {
+  var rows = document.getElementById("multi-rows");
+  var addBtn = document.getElementById("add-map-row");
+  if (!rows || !addBtn) return;
+
+  function bindRemove(row) {
+    var rm = row.querySelector(".remove-map");
+    if (!rm) return;
+    rm.addEventListener("click", function () {
+      if (rows.querySelectorAll(".multi-row").length > 1) row.remove();
+      else row.querySelectorAll("input").forEach(function (i) { i.value = ""; });
+    });
+  }
+  rows.querySelectorAll(".multi-row").forEach(bindRemove);
+  addBtn.addEventListener("click", function () {
+    var first = rows.querySelector(".multi-row");
+    var row = first.cloneNode(true);
+    row.querySelectorAll("input").forEach(function (i) { i.value = ""; });
+    var sel = row.querySelector("select");
+    if (sel) sel.value = "on";
+    bindRemove(row);
+    rows.appendChild(row);
+    var input = row.querySelector('input[name="map_id"]');
+    if (input) input.focus();
+  });
+})();
+</script>
+{% endif %}
+{% endblock %}

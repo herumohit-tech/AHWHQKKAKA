@@ -1,0 +1,251 @@
+{% extends "admin/base.html" %}
+{% block title %}Guest Gen - Admin - XNF CRAFTS{% endblock %}
+{% block crumb %}Guest Gen{% endblock %}
+
+{% block head %}
+  {{ super() }}
+  <style>
+    /* Guest Gen - same palette as the site: matte black, #141414 panels,
+       gold #d9b36c / cream #ecd29d, teal #14b8a6. */
+    .gg-dash {
+      --ggold: #d9b36c;
+      --gcream: #ecd29d;
+      --gteal: #14b8a6;
+      --gtext: #ece5d3;
+      --gmuted: #9a958a;
+      --gdim: #6f6a60;
+      --gline: rgba(255, 255, 255, .08);
+      --ggreen: #4ade80;
+      --gamber: #eab308;
+      --gred: #f87171;
+      --gcard: linear-gradient(165deg, #171716, #111110 58%, #141413);
+      color: var(--gtext);
+    }
+    .gg-dash .gg-panel-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 18px; }
+    .gg-dash .gg-title { font-family: 'Orbitron', var(--font-display, sans-serif); font-size: clamp(1.4rem, 2.6vw, 2rem); font-weight: 900; line-height: 1.15; margin: 6px 0 0; letter-spacing: .02em; text-transform: uppercase; }
+    .gg-dash .gg-sub { color: var(--gmuted); font-size: 13px; margin: 8px 0 0; }
+    .gg-dash .eyebrow2 { font-size: 10.5px; font-weight: 900; letter-spacing: 1.6px; color: var(--ggold); text-transform: uppercase; display: inline-flex; align-items: center; gap: 8px; }
+    .gg-dash .eyebrow2 .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--gteal); box-shadow: 0 0 0 4px rgba(20, 184, 166, .14), 0 0 12px var(--gteal); animation: ggDot 2s ease-in-out infinite; }
+    @keyframes ggDot { 50% { opacity: .45; transform: scale(.85); } }
+    .gg-dash .grad { background: linear-gradient(110deg, #f7ead0, #d9b36c, #f3e9d2, #c9a24d); background-size: 220% 220%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: ggShift 7s ease infinite; }
+    @keyframes ggShift { 0%,100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+    .gg-dash .gg-badge { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--gline); background: #141414; font-size: 11px; font-weight: 800; letter-spacing: .1em; color: var(--gmuted); }
+    .gg-dash .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--gdim); }
+    .gg-dash .status-dot.on { background: var(--ggreen); box-shadow: 0 0 10px var(--ggreen); animation: ggDot 1.5s infinite; }
+    .gg-dash .gen-layout { display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); gap: 16px; align-items: start; }
+    .gg-dash .glass-card { background: var(--gcard); border: 1px solid var(--gline); border-radius: 18px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 16px 38px rgba(0, 0, 0, .5); padding: 18px; }
+    .gg-dash .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+    .gg-dash .card-head h2 { font-family: 'Orbitron', sans-serif; font-size: 13px; font-weight: 800; margin: 0; letter-spacing: .04em; text-transform: uppercase; color: var(--gtext); }
+    .gg-dash .mini-badge { font-size: 9px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--ggold); border: 1px solid rgba(217, 179, 108, .35); border-radius: 999px; padding: 4px 9px; }
+    .gg-dash .gg-form { display: flex; flex-direction: column; gap: 12px; }
+    .gg-dash .field-row.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .gg-dash .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+    .gg-dash .field > span { font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--gdim); }
+    .gg-dash .field input, .gg-dash .field select { width: 100%; }
+    .gg-dash .field-hint { font-size: 10px; color: var(--gdim); line-height: 1.4; }
+    .gg-dash .quota-box { border: 1px solid var(--gline); border-radius: 13px; padding: 12px; background: rgba(0, 0, 0, .25); }
+    .gg-dash .quota-box-top { display: flex; justify-content: space-between; font-size: 11px; color: var(--gmuted); margin-bottom: 8px; }
+    .gg-dash .quota-box-top b { color: var(--gcream); }
+    .gg-dash .progress { height: 6px; border-radius: 999px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+    .gg-dash .progress.tall { height: 9px; }
+    .gg-dash .progress > span { display: block; height: 100%; width: 0%; border-radius: inherit; background: linear-gradient(90deg, #d9b36c, #14b8a6); transition: width .4s; }
+    .gg-dash .quota-note { font-size: 10px; color: var(--gdim); margin: 8px 0 0; }
+    .gg-dash .form-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+    .gg-dash .form-actions .btn { width: 100%; }
+    .gg-dash .live-actions { display: flex; align-items: center; gap: 8px; }
+    .gg-dash .live-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 10px; font-weight: 800; letter-spacing: .1em; border: 1px solid var(--gline); border-radius: 999px; padding: 5px 10px; color: var(--gdim); background: rgba(0, 0, 0, .25); }
+    .gg-dash .live-pill i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+    .gg-dash .live-pill.active { color: var(--ggreen); border-color: rgba(74, 222, 128, .35); }
+    .gg-dash .live-pill.active i { animation: ggDot 1.5s infinite; box-shadow: 0 0 8px var(--ggreen); }
+    .gg-dash .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; margin-bottom: 14px; }
+    .gg-dash .stat-box { border: 1px solid var(--gline); border-radius: 13px; padding: 11px 12px; background: rgba(0, 0, 0, .25); display: flex; flex-direction: column; gap: 2px; }
+    .gg-dash .stat-label { font-size: 9px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--gdim); }
+    .gg-dash .stat-box strong { font-family: 'Orbitron', sans-serif; font-size: 20px; font-weight: 800; line-height: 1.2; background: linear-gradient(110deg, #f7ead0, #d9b36c, #f3e9d2, #c9a24d); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .gg-dash .stat-box small { font-size: 9px; color: var(--gdim); }
+    .gg-dash .job-progress-wrap { margin-bottom: 14px; }
+    .gg-dash .job-progress-top { display: flex; justify-content: space-between; font-size: 10px; color: var(--gmuted); margin-bottom: 6px; }
+    .gg-dash .terminal { min-height: 340px; max-height: 460px; overflow: auto; border: 1px solid rgba(255, 255, 255, .1); border-radius: 14px; background: #0c0c0e; padding: 12px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; line-height: 1.7; }
+    .gg-dash .term-line { display: grid; grid-template-columns: 58px 22px minmax(0, 1fr); gap: 7px; color: #a5b4c9; }
+    .gg-dash .term-ts { color: #5b564c; }
+    .gg-dash .term-level { font-weight: 800; color: #7a7468; }
+    .gg-dash .term-msg { min-width: 0; word-break: break-word; }
+    .gg-dash .term-line.ok .term-level, .gg-dash .term-line.ok .term-msg { color: #4ade80; }
+    .gg-dash .term-line.err .term-level, .gg-dash .term-line.err .term-msg { color: #f87171; }
+    .gg-dash .term-line.warn .term-level { color: #eab308; }
+    .gg-dash .term-line.warn .term-msg { color: #d8c9a6; }
+    .gg-dash .term-line.dim .term-msg { color: #6f6a60; }
+    @media (max-width: 980px) {
+      .gg-dash .gen-layout { grid-template-columns: 1fr; }
+      .gg-dash .stats-grid { grid-template-columns: 1fr 1fr; }
+      .gg-dash .field-row.two { grid-template-columns: 1fr; }
+    }
+  </style>
+{% endblock %}
+
+{% block panel %}
+<div class="gg-dash">
+  <div class="gg-panel-head">
+    <div>
+      <span class="eyebrow2"><span class="dot"></span> GENERATOR</span>
+      <h1 class="gg-title">Naye guest accounts <span class="grad">banao.</span></h1>
+      <p class="gg-sub">Generation + activation (guestvps engine, as-is). Har ID sirf ID pool me save hoti hai.</p>
+    </div>
+    <div class="gg-badge"><span class="status-dot {{ 'on' if gen.running }}" id="ggDot"></span><span id="ggBadgeText">{{ 'RUNNING' if gen.running else 'IDLE' }}</span></div>
+  </div>
+
+  <div class="gen-layout">
+    <div class="glass-card">
+      <div class="card-head">
+        <h2>Pipeline config</h2>
+        <span class="mini-badge">server-side</span>
+      </div>
+      <form method="post" action="{{ url_for('admin_guestgen') }}" class="gg-form" id="ggForm">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <div class="field-row two">
+          <label class="field">
+            <span>Countries (round-robin)</span>
+            <input class="in mono" name="regions" value="{{ regions }}" placeholder="IND,BD,PK,ID">
+          </label>
+          <label class="field">
+            <span>Devices (parallel)</span>
+            <input class="in" name="workers" id="ggWorkers" type="number" min="1" max="50" value="{{ workers }}" inputmode="numeric">
+          </label>
+        </div>
+        <div class="field-row two">
+          <label class="field">
+            <span>Engine</span>
+            <input class="in" value="guestvps (as-is)" disabled>
+          </label>
+          <label class="field">
+            <span>Storage</span>
+            <input class="in" value="ID pool only" disabled>
+          </label>
+        </div>
+        <small class="field-hint">Har device fresh fingerprint + proxy rotation use karta hai. ID register + activate hoke seedha pool me jati hai.</small>
+
+        <div class="quota-box">
+          <div class="quota-box-top">
+            <span>ID pool</span>
+            <b id="ggPoolDetail">{{ stats.available }} / {{ stats.total }}</b>
+          </div>
+          <div class="progress"><span id="ggPoolBar" style="width:{{ (100 * stats.available // stats.total) if stats.total else 0 }}%"></span></div>
+          <p class="quota-note">Available IDs / pool total. Naye IDs yahan automatically add hoti hain.</p>
+        </div>
+
+        <div class="form-actions">
+          <button type="submit" name="action" value="start" class="btn">▶ Start Generation</button>
+          <button type="submit" name="action" value="restart" class="btn ghost">♻ Restart</button>
+          <button type="submit" name="action" value="stop" class="btn danger">⏹ Stop</button>
+        </div>
+        <p class="field-hint">24×7 chalta rehta hai - errors par engine khud retry karta hai.</p>
+      </form>
+    </div>
+
+    <div class="glass-card">
+      <div class="card-head" style="align-items:flex-start">
+        <div>
+          <h2>Live pipeline</h2>
+          <span class="field-hint" id="ggLiveRegion" data-regions="{{ regions }}">{{ regions }} · {{ 'running' if gen.running else 'waiting' }}</span>
+        </div>
+        <div class="live-actions">
+          <span class="live-pill {{ 'active' if gen.running }}" id="ggLivePill"><i></i> <span id="ggLiveText">{{ 'LIVE' if gen.running else 'IDLE' }}</span></span>
+          <button class="btn ghost" id="ggClear" type="button" style="height:30px;padding:0 12px;font-size:11px">Clear</button>
+        </div>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat-box"><span class="stat-label">Generated</span><strong id="ggSaved">{{ gen.saved }}</strong><small>session · to pool</small></div>
+        <div class="stat-box"><span class="stat-label">Total</span><strong id="ggTotal">{{ lifetime_total }}</strong><small>all time</small></div>
+        <div class="stat-box"><span class="stat-label">Failed</span><strong id="ggFailed">{{ gen.fail }}</strong><small id="ggProxyFail">proxy err {{ gen.proxy_fail }}</small></div>
+        <div class="stat-box"><span class="stat-label">Speed</span><strong id="ggSpeed">0.00</strong><small>ids / sec</small></div>
+      </div>
+
+      <div class="job-progress-wrap">
+        <div class="job-progress-top"><span id="ggProgressLabel">Success rate</span><span id="ggProgressPct">0%</span></div>
+        <div class="progress tall"><span id="ggProgress" style="width:0%"></span></div>
+      </div>
+
+      <div class="terminal" id="ggTerminal" aria-live="polite">
+        {% for l in gen.logs|reverse %}
+        <div class="term-line {{ 'err' if l.level == 'error' else ('warn' if l.level == 'warn' else ('ok' if l.message.startswith('registered') else '')) }}" data-n="{{ l.n }}">
+          <span class="term-ts">{{ l.ts }}</span>
+          <span class="term-level">{{ '×' if l.level == 'error' else ('!' if l.level == 'warn' else ('✓' if l.message.startswith('registered') else '··')) }}</span>
+          <span class="term-msg">{{ l.message }}</span>
+        </div>
+        {% else %}
+        <div class="term-line dim"><span class="term-ts">--:--:--</span><span class="term-level">··</span><span class="term-msg">Console ready. Start Generation dabao.</span></div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var url = "{{ url_for('admin_guestgen_status') }}";
+  var clearedAfter = 0;
+  var terminal = document.getElementById("ggTerminal");
+  function set(id, v) { var e = document.getElementById(id); if (e) e.textContent = v; }
+  function cls(l) {
+    if (l.level === "error") return ["err", "×"];
+    if (l.level === "warn") return ["warn", "!"];
+    if ((l.message || "").indexOf("registered") === 0) return ["ok", "✓"];
+    return ["", "··"];
+  }
+  document.getElementById("ggClear").addEventListener("click", function () {
+    terminal.querySelectorAll(".term-line[data-n]").forEach(function (el) {
+      clearedAfter = Math.max(clearedAfter, parseInt(el.dataset.n || "0", 10));
+    });
+    terminal.innerHTML = '<div class="term-line dim"><span class="term-ts">--:--:--</span><span class="term-level">··</span><span class="term-msg">Console cleared.</span></div>';
+  });
+  function renderLogs(logs) {
+    if (!logs) return;
+    var shown = logs.filter(function (l) { return (l.n || 0) > clearedAfter; });
+    if (!shown.length) return;
+    var stick = terminal.scrollHeight - terminal.scrollTop - terminal.clientHeight < 40;
+    terminal.innerHTML = shown.slice().reverse().map(function (l) {
+      var c = cls(l);
+      return '<div class="term-line ' + c[0] + '" data-n="' + (l.n || 0) + '">' +
+        '<span class="term-ts">' + l.ts + '</span>' +
+        '<span class="term-level">' + c[1] + '</span>' +
+        '<span class="term-msg">' + String(l.message).replace(/[&<>]/g, function (x) { return {"&": "&amp;", "<": "&lt;", ">": "&gt;"}[x]; }) + '</span></div>';
+    }).join("");
+    if (stick) terminal.scrollTop = terminal.scrollHeight;
+  }
+  function tick() {
+    fetch(url, {headers: {"Accept": "application/json"}}).then(function (r) { return r.json(); }).then(function (d) {
+      var g = d.gen || {}, pool = d.pool || {};
+      var running = !!g.running;
+      set("ggBadgeText", running ? "RUNNING" : "IDLE");
+      var dot = document.getElementById("ggDot");
+      if (dot) dot.className = "status-dot" + (running ? " on" : "");
+      set("ggLiveText", running ? "LIVE" : "IDLE");
+      var pill = document.getElementById("ggLivePill");
+      if (pill) pill.className = "live-pill" + (running ? " active" : "");
+      var liveEl = document.getElementById("ggLiveRegion");
+      var regionsTxt = (liveEl && liveEl.getAttribute("data-regions")) || "";
+      set("ggLiveRegion", regionsTxt + " · " + (running ? "running" : "waiting"));
+      set("ggSaved", g.saved || 0);
+      set("ggTotal", d.lifetime_total || 0);
+      set("ggFailed", g.fail || 0);
+      set("ggProxyFail", "proxy err " + (g.proxy_fail || 0));
+      set("ggWorkers", g.workers || 0);
+      var speed = (g.uptime > 0) ? ((g.saved || 0) / g.uptime) : 0;
+      set("ggSpeed", speed.toFixed(2));
+      var attempts = (g.saved || 0) + (g.fail || 0);
+      var pct = attempts ? Math.round(100 * (g.saved || 0) / attempts) : 0;
+      set("ggProgressPct", pct + "%");
+      var bar = document.getElementById("ggProgress");
+      if (bar) bar.style.width = pct + "%";
+      var avail = pool.available || 0, tot = pool.total || 0;
+      set("ggPoolDetail", avail + " / " + tot);
+      var pb = document.getElementById("ggPoolBar");
+      if (pb) pb.style.width = (tot ? Math.round(100 * avail / tot) : 0) + "%";
+      renderLogs(g.logs || []);
+    }).catch(function () {});
+  }
+  tick();
+  setInterval(tick, 2500);
+})();
+</script>
+{% endblock %}

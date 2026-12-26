@@ -1,0 +1,303 @@
+{% extends "admin/base.html" %}
+{% block title %}Settings - Admin - XNF CRAFTS{% endblock %}
+{% block crumb %}Settings{% endblock %}
+
+{% block panel %}
+<form method="post" action="{{ url_for('admin_settings') }}">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <div class="dash-grid">
+    <div class="dash-main">
+      <section class="card">
+        <div class="cardHead"><h3>🌐 General</h3></div>
+        <div>
+          <label class="f" for="site_name">Site name</label>
+          <input class="in" id="site_name" name="site_name" value="{{ site.site_name }}" maxlength="40">
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="cardHead"><h3>🔐 Access &amp; limits</h3></div>
+
+        <label style="display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.06);cursor:pointer">
+          <span style="flex:1">
+            <strong>Registration open</strong><br>
+            <small class="mut">Allow new users to create accounts.</small>
+          </span>
+          <input type="checkbox" name="registration_open" {{ 'checked' if site.registration_open == '1' }}>
+        </label>
+
+        <div style="display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.06);flex-wrap:wrap">
+          <span style="flex:1;min-width:200px">
+            <strong>Maintenance mode</strong>
+            <span class="chip {{ 'pill-running' if site.maintenance_mode == '1' else 'pill-cancelled' }}" style="margin-left:6px">{{ 'ON' if site.maintenance_mode == '1' else 'OFF' }}</span><br>
+            <small class="mut">Sirf tab ON hoga jab admin khud karega. ON hone par users ko maintenance page dikhta hai (admins browse kar sakte hain).</small>
+          </span>
+          <a class="btn sm ghost" href="{{ url_for('admin_maintenance_preview') }}"
+             target="_blank" rel="noopener">👁 Preview</a>
+          <button class="btn sm danger" type="submit" formnovalidate
+                  formaction="{{ url_for('admin_maintenance') }}" name="action" value="on">🔴 Turn ON</button>
+          <button class="btn sm ghost" type="submit" formnovalidate
+                  formaction="{{ url_for('admin_maintenance') }}" name="action" value="off">🟢 Turn OFF</button>
+        </div>
+
+        <div style="padding-top:14px">
+          <label class="f" for="maintenance_message">Maintenance message</label>
+          <textarea class="in" id="maintenance_message" name="maintenance_message" rows="2" maxlength="300">{{ site.maintenance_message }}</textarea>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="cardHead"><h3>🎮 Workshop Like API</h3></div>
+        <div>
+          <label class="f" for="like_api_url">Like API URL</label>
+          <input class="in mono" id="like_api_url" name="like_api_url"
+                 value="{{ site.like_api_url }}"
+                 placeholder="https://clientbp.freefireind.in/SendWorkshopLike">
+        </div>
+        <div class="hint" style="margin-top:6px">Empty = likes off.</div>
+      </section>
+
+      <section class="card">
+        <div class="cardHead"><h3>💳 FamPay Payment Gateway</h3></div>
+        <div style="margin-bottom:14px">
+          <label class="f" for="fampay_api_key">API Key</label>
+          <input class="in mono" id="fampay_api_key" name="fampay_api_key" type="password"
+                 autocomplete="new-password"
+                 value="" placeholder="{{ site.fampay_api_key[:4] ~ '••••••••' ~ site.fampay_api_key[-4:] if site.fampay_api_key else 'fam_...' }}">
+          <div class="hint" style="margin-top:6px">Empty keeps the saved key.</div>
+        </div>
+        <div class="form-grid-3">
+          <div>
+            <label class="f" for="fampay_base_url">Gateway base URL</label>
+            <input class="in mono" id="fampay_base_url" name="fampay_base_url" value="{{ site.fampay_base_url }}" placeholder="https://famgateway.in">
+          </div>
+          <div>
+            <label class="f" for="public_base_url">Public site URL</label>
+            <input class="in mono" id="public_base_url" name="public_base_url" value="{{ site.public_base_url }}" placeholder="https://your-site.com">
+          </div>
+          <div>
+            <label class="f" for="fampay_qr_minutes">QR valid (minutes)</label>
+            <input class="in" id="fampay_qr_minutes" name="fampay_qr_minutes" type="number" min="1" max="120" value="{{ site.fampay_qr_minutes }}">
+          </div>
+        </div>
+        <div class="hint" style="margin-top:8px">Webhook URL (set this in the gateway dashboard): <span class="mono">{{ site.public_base_url ~ '/webhook/famgateway' if site.public_base_url else '/webhook/famgateway' }}</span></div>
+      </section>
+
+      <section class="card">
+        <div class="cardHead"><h3>🆔 ID Pool &amp; Points</h3></div>
+        <div class="form-grid-3">
+          <div>
+            <label class="f" for="pool_batch_size">IDs playing per group</label>
+            <input class="in" id="pool_batch_size" name="pool_batch_size" type="number" min="1" max="20000" value="{{ site.pool_batch_size }}">
+          </div>
+          <div>
+            <label class="f" for="pool_user_total">Total IDs per plan</label>
+            <input class="in" id="pool_user_total" name="pool_user_total" type="number" min="1" max="20000" value="{{ site.pool_user_total }}">
+          </div>
+          <div>
+            <label class="f" for="rotation_hours">Rotation (hours)</label>
+            <input class="in" id="rotation_hours" name="rotation_hours" type="number" min="1" max="24" value="{{ site.rotation_hours }}">
+          </div>
+        </div>
+        <div class="form-grid-3" style="margin-top:12px">
+          <div>
+            <label class="f" for="pool_refill_threshold">Refill threshold</label>
+            <input class="in" id="pool_refill_threshold" name="pool_refill_threshold" type="number" min="0" max="20000" value="{{ site.pool_refill_threshold }}">
+          </div>
+          <div>
+            <label class="f" for="points_target">Points target</label>
+            <input class="in" id="points_target" name="points_target" type="number" min="1" value="{{ site.points_target }}">
+          </div>
+        </div>
+        <div class="form-grid-3" style="margin-top:12px">
+          <div>
+            <label class="f" for="plan_normal_price">Normal plan ₹</label>
+            <input class="in" id="plan_normal_price" name="plan_normal_price" type="number" min="1" value="{{ site.plan_normal_price }}">
+          </div>
+          <div>
+            <label class="f" for="plan_like_price">Like plan ₹</label>
+            <input class="in" id="plan_like_price" name="plan_like_price" type="number" min="1" value="{{ site.plan_like_price }}">
+          </div>
+          <div>
+            <label class="f" for="plan_upgrade_price">Likes upgrade ₹</label>
+            <input class="in" id="plan_upgrade_price" name="plan_upgrade_price" type="number" min="1" value="{{ site.plan_upgrade_price }}">
+          </div>
+          <div>
+            <label class="f" for="id_check_interval_hours">Auto check (hours)</label>
+            <input class="in" id="id_check_interval_hours" name="id_check_interval_hours" type="number" min="1" max="168" value="{{ site.id_check_interval_hours }}">
+          </div>
+          <div>
+            <label class="f" for="id_check_workers">Check threads</label>
+            <input class="in" id="id_check_workers" name="id_check_workers" type="number" min="1" max="100" value="{{ site.id_check_workers }}">
+          </div>
+        </div>
+        <div class="hint" style="margin-top:8px">Local check (OAuth + MajorLogin): only a MajorLogin success keeps an ID. Upload IDs from the <a href="{{ url_for('admin_pool') }}">ID Pool</a> page.</div>
+      </section>
+
+      <section class="card">
+        <div class="cardHead"><h3>🤖 Telegram Backup Bot</h3><span class="sp"></span>
+          <a class="btn sm ghost" href="{{ url_for('admin_backup') }}">Backup page</a>
+        </div>
+        <div style="margin-bottom:12px">
+          <label class="f" for="tg_bot_token">Bot token</label>
+          <input class="in mono" id="tg_bot_token" name="tg_bot_token" type="password"
+                 autocomplete="new-password" value=""
+                 placeholder="{{ site.tg_bot_token[:6] ~ '••••••' ~ site.tg_bot_token[-4:] if site.tg_bot_token else '8909190451:AAF...' }}">
+          <div class="hint" style="margin-top:6px">Empty keeps the saved token.</div>
+        </div>
+        <div class="form-grid-3">
+          <div>
+            <label class="f" for="tg_admin_chat_id">Admin chat ID</label>
+            <input class="in mono" id="tg_admin_chat_id" name="tg_admin_chat_id" value="{{ site.tg_admin_chat_id }}" placeholder="7136653276">
+          </div>
+          <div>
+            <label class="f" for="tg_extra_backup_chat_ids">Extra backup chat IDs</label>
+            <input class="in mono" id="tg_extra_backup_chat_ids" name="tg_extra_backup_chat_ids" value="{{ site.tg_extra_backup_chat_ids }}" placeholder="5764832630,-1005857271986">
+            <div class="hint" style="margin-top:6px">Comma separated.</div>
+          </div>
+          <div>
+            <label class="f" for="backup_interval_hours">Auto backup (hours)</label>
+            <input class="in" id="backup_interval_hours" name="backup_interval_hours" type="number" min="1" max="168" value="{{ site.backup_interval_hours }}">
+          </div>
+        </div>
+        <div class="form-grid-3" style="margin-top:12px">
+          <div>
+            <label class="f" for="tutorial_video_url">Guide video URL</label>
+            <input class="in mono" id="tutorial_video_url" name="tutorial_video_url" value="{{ site.tutorial_video_url }}" placeholder="https://youtu.be/...">
+          </div>
+        </div>
+        <label style="display:flex;align-items:center;gap:12px;padding:12px 0 0;cursor:pointer">
+          <span style="flex:1">
+            <strong>Auto backup on</strong><br>
+            <small class="mut">Backup to the admin's Telegram every {{ site.backup_interval_hours }} hours.</small>
+          </span>
+          <input type="hidden" name="backup_enabled_present" value="1">
+          <input type="checkbox" name="backup_enabled" {{ 'checked' if site.backup_enabled == '1' }}>
+        </label>
+      </section>
+
+      <section class="card">
+        <div class="cardHead"><h3>⭐ STAR Bot - @{{ site.tg_shop_bot_username }}</h3><span class="sp"></span><span class="chip">slot 1</span></div>
+        <div class="form-grid-3">
+          <div>
+            <label class="f" for="tg_shop_bot_token">Bot token</label>
+            <input class="in mono" id="tg_shop_bot_token" name="tg_shop_bot_token" type="password"
+                   autocomplete="new-password" value=""
+                   placeholder="{{ site.tg_shop_bot_token[:6] ~ '••••••' ~ site.tg_shop_bot_token[-4:] if site.tg_shop_bot_token else '8751536060:AAF...' }}">
+            <div class="hint" style="margin-top:6px">Empty = old token stays.</div>
+          </div>
+          <div>
+            <label class="f" for="tg_shop_bot_username">Bot username</label>
+            <input class="in mono" id="tg_shop_bot_username" name="tg_shop_bot_username" value="{{ site.tg_shop_bot_username }}" placeholder="FFGloryStore_RoBot">
+          </div>
+          <div>
+            <label class="f" for="tg_shop_admin_1">Admin TG ID</label>
+            <input class="in mono" id="tg_shop_admin_1" name="tg_shop_admin_1" value="{{ site.tg_shop_admin_1 }}" placeholder="5764832630">
+          </div>
+        </div>
+        <div class="form-grid-3" style="margin-top:12px">
+          <div>
+            <label class="f" for="tg_shop_fampay_api_key_1">STAR FamPay API key</label>
+            <input class="in mono" id="tg_shop_fampay_api_key_1" name="tg_shop_fampay_api_key_1" type="password"
+                   autocomplete="new-password" value=""
+                   placeholder="{{ site.tg_shop_fampay_api_key_1[:8] ~ '••••' if site.tg_shop_fampay_api_key_1 else 'fam_...' }}">
+            <div class="hint" style="margin-top:6px">Empty = website key.</div>
+          </div>
+          <div>
+            <label class="f" for="tg_shop_required_chat_1">Required channels/groups</label>
+            <input class="in mono" id="tg_shop_required_chat_1" name="tg_shop_required_chat_1" value="{{ site.tg_shop_required_chat_1 }}" placeholder="-100...,@channel">
+            <div class="hint" style="margin-top:6px">Comma separated. Empty = no join check.</div>
+          </div>
+          <div>
+            <label class="f" for="tg_shop_required_link_1">Join links</label>
+            <input class="in mono" id="tg_shop_required_link_1" name="tg_shop_required_link_1" value="{{ site.tg_shop_required_link_1 }}" placeholder="https://t.me/+...">
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="cardHead"><h3>🧬 XNF Bot - @{{ site.tg_shop_bot_username_2 }}</h3><span class="sp"></span><span class="chip">slot 2</span></div>
+        <div class="form-grid-3">
+          <div>
+            <label class="f" for="tg_shop_bot_token_2">Bot token</label>
+            <input class="in mono" id="tg_shop_bot_token_2" name="tg_shop_bot_token_2" type="password"
+                   autocomplete="new-password" value=""
+                   placeholder="{{ site.tg_shop_bot_token_2[:6] ~ '••••••' ~ site.tg_shop_bot_token_2[-4:] if site.tg_shop_bot_token_2 else '9221565807:AA...' }}">
+            <div class="hint" style="margin-top:6px">Empty = old token stays.</div>
+          </div>
+          <div>
+            <label class="f" for="tg_shop_bot_username_2">Bot username</label>
+            <input class="in mono" id="tg_shop_bot_username_2" name="tg_shop_bot_username_2" value="{{ site.tg_shop_bot_username_2 }}" placeholder="GREEN_NAMEBOT">
+          </div>
+          <div>
+            <label class="f" for="tg_shop_admin_2">Admin TG ID</label>
+            <input class="in mono" id="tg_shop_admin_2" name="tg_shop_admin_2" value="{{ site.tg_shop_admin_2 }}" placeholder="7136653276">
+          </div>
+        </div>
+        <div class="form-grid-3" style="margin-top:12px">
+          <div>
+            <label class="f" for="tg_shop_fampay_api_key_2">XNF FamPay API key</label>
+            <input class="in mono" id="tg_shop_fampay_api_key_2" name="tg_shop_fampay_api_key_2" type="password"
+                   autocomplete="new-password" value=""
+                   placeholder="{{ site.tg_shop_fampay_api_key_2[:8] ~ '••••' if site.tg_shop_fampay_api_key_2 else 'fam_...' }}">
+            <div class="hint" style="margin-top:6px">Empty = website key.</div>
+          </div>
+          <div>
+            <label class="f" for="tg_shop_required_chat_2">Required channels/groups</label>
+            <input class="in mono" id="tg_shop_required_chat_2" name="tg_shop_required_chat_2" value="{{ site.tg_shop_required_chat_2 }}" placeholder="-100...,@channel">
+            <div class="hint" style="margin-top:6px">Comma separated. Empty = no join check.</div>
+          </div>
+          <div>
+            <label class="f" for="tg_shop_required_link_2">Join links</label>
+            <input class="in mono" id="tg_shop_required_link_2" name="tg_shop_required_link_2" value="{{ site.tg_shop_required_link_2 }}" placeholder="https://t.me/+...">
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="cardHead"><h3>⚙️ Shop settings (both bots)</h3><span class="sp"></span>
+          <span class="chip {{ 'pill-running' if tgshop.running else 'pill-cancelled' }}">
+            {{ tgshop.me if tgshop.me else ('running' if tgshop.running else 'stopped') }}
+          </span>
+        </div>
+        <div class="form-grid-3">
+          <div>
+            <label class="f" for="plan_normal_stars">Green Name ⭐</label>
+            <input class="in" id="plan_normal_stars" name="plan_normal_stars" type="number" min="1" value="{{ site.plan_normal_stars }}">
+          </div>
+          <div>
+            <label class="f" for="plan_like_stars">Green + Likes ⭐</label>
+            <input class="in" id="plan_like_stars" name="plan_like_stars" type="number" min="1" value="{{ site.plan_like_stars }}">
+          </div>
+          <div>
+            <label class="f" for="tg_shop_referral_credits">Referral credits</label>
+            <input class="in" id="tg_shop_referral_credits" name="tg_shop_referral_credits" type="number" min="0" value="{{ site.tg_shop_referral_credits }}">
+          </div>
+        </div>
+        <label style="display:flex;align-items:center;gap:12px;padding:12px 0 0;cursor:pointer">
+          <span style="flex:1">
+            <strong>Shop bots on</strong><br>
+            <small class="mut">Both bots run the same shop features.</small>
+          </span>
+          <input type="hidden" name="tg_shop_enabled_present" value="1">
+          <input type="checkbox" name="tg_shop_enabled" {{ 'checked' if site.tg_shop_enabled == '1' }}>
+        </label>
+        {% for b in tgshop.bots %}
+        <div class="kv"><span>Bot {{ loop.index }} ({{ b.bot_id }})</span><strong>{{ '@' ~ b.me if b.me else ('running' if b.running else 'stopped') }}</strong></div>
+        {% endfor %}
+        <div class="kv"><span>Updates handled</span><strong>{{ tgshop.updates }}</strong></div>
+        <div class="kv"><span>Stars payments</span><strong>{{ tgshop.paid }}</strong></div>
+        {% if tgshop.last_error %}<div class="hint stat-banned" style="margin-top:6px">{{ tgshop.last_error }}</div>{% endif %}
+        <div class="hint" style="margin-top:8px">Run each bot in one place only - the same token twice gives Telegram 409.</div>
+      </section>
+    </div>
+
+    <aside class="dash-side">
+      <section class="card">
+        <div class="cardHead"><h3>💾 Save</h3></div>
+        <button class="btn" style="width:100%" type="submit">Save settings</button>
+      </section>
+    </aside>
+  </div>
+</form>
+{% endblock %}
