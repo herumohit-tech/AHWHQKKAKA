@@ -4217,7 +4217,7 @@ def main() -> None:
         default=os.environ.get("SERVER_HOST")
         or ("0.0.0.0" if _env_port else "127.0.0.1"))
     parser.add_argument("--port", type=int,
-                        default=int(_env_port) if _env_port else 5000)
+                        default=int(_env_port) if _env_port else 8080)
     parser.add_argument("--reset-admin-password", action="store_true",
                         help="change an admin password from the console")
     args = parser.parse_args()
