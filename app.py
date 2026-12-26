@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""STAR NEON WEB CONSOLE — Railway-Ready Single-Folder Flask App.
+"""STAR OB56 — Compact Railway-Optimized Flask Web Panel (Zero Subfolders).
 
 Features:
-  - Multi-map add / edit / start / stop / remove (concurrent background runners)
+  - Compact Lovable-style dark cyber UI (mobile + desktop clean)
+  - Multi-map add / edit / start / stop / remove (powered by star_runner OB56 engine)
   - Live per-map tracking: playing now, connecting, total joins, likes OK/fail, rounds, logs
-  - Accounts upload (.json / .txt) & bulk paste with strict zero-duplicate append
-  - Built-in Guest Account Generator (star_gen) with live logs
-  - Auto-downloaded Proxy Pool (proxi.txt -> proxies.json): 1 ID = 1 Device = 1 Proxy per play
-  - Guild Join tool
-  - Zero subfolders (HTML/CSS/JS embedded directly in app.py)
+  - Accounts upload (.json / .txt) + paste with strict zero-duplicate append
+  - Built-in STAR OB56 Guest Generator (star_faah + star_zx_gen fallback) with STAR bio
+  - Railway optimized: single-worker threaded Gunicorn, auto /data volume detection, /health
 """
 
 from __future__ import annotations
@@ -25,57 +24,53 @@ import threading
 import time
 import uuid
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-# Keep Railway stdout clean (disable per-packet UDP spam; important logs stay in Web UI)
-os.environ.setdefault("STAR_PKT_LOGS", "0")
-
 from flask import Flask, Response, jsonify, request, send_file
 
-import console_compat
-import engine
-import protocol
-import proxy_manager as pm
-try:
-    import star_gen
-except ImportError:
-    import xnf_gen as star_gen
+import star_gen
+import star_protocol as proto
+import star_runner as runner_mod
 
-DATA_DIR = Path(os.environ.get("STAR_DATA_DIR") or str(BASE_DIR)).resolve()
+# Auto-use Railway persistent Volume (/data) if mounted, else local folder
+_env_data = (os.environ.get("STAR_DATA_DIR") or "").strip()
+if _env_data:
+    DATA_DIR = Path(_env_data).resolve()
+elif Path("/data").is_dir() and os.access("/data", os.W_OK):
+    DATA_DIR = Path("/data")
+else:
+    DATA_DIR = BASE_DIR
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 ACCOUNTS_FILE = DATA_DIR / "accounts.json"
 MAPS_FILE = DATA_DIR / "maps.json"
 
-DEFAULT_MAP_CODE = "#FREEFIREB2E671A134D5CF0931B890B51889C3C4Q335"
-TELEGRAM_1 = "@STAR_GMR"
-TELEGRAM_2 = "@STAR_METHODE"
-TELEGRAM_YT = "@PVT_STAR"
-OWNER_NAME = "@STAR_GMR"
+# STAR Branding & Defaults
+BRAND_NAME = "STAR"
+OWNER_HANDLE = "@STAR_GMR"
+TG_CHANNEL = "@STAR_METHODE"
+YT_HANDLE = "@PVT_STAR"
+DEFAULT_BIO = "[b]IG:[FF3333]@STAR__GAMER067.[00BFFF]TG:@STAR_GMR"
+DEFAULT_MAP_CODE = "#FREEFIRE2301923385BA5EDA1994A786D0E97918Q249"
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024  # 25 MB upload limit
+app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024  # 25 MB
 
 _FILE_LOCK = threading.RLock()
 _STATE_LOCK = threading.RLock()
-_GLOBAL_LOGS: deque = deque(maxlen=250)
+_GLOBAL_LOGS: deque = deque(maxlen=180)
 
 
 def _glog(level: str, msg: str) -> None:
-    entry = {
-        "ts": time.strftime("%H:%M:%S"),
-        "level": level,
-        "msg": str(msg),
-    }
+    entry = {"ts": time.strftime("%H:%M:%S"), "level": level, "msg": str(msg)}
     with _STATE_LOCK:
         _GLOBAL_LOGS.append(entry)
-    print(f"[{entry['ts']}] [{level.upper()}] {msg}", flush=True)
+    print(f"[{entry['ts']}] [STAR] [{level.upper()}] {msg}", flush=True)
 
 
 def _atomic_write_json(path: Path, data: Any) -> None:
@@ -98,7 +93,7 @@ def _atomic_write_json(path: Path, data: Any) -> None:
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  Accounts Store (Zero-Duplicate Merge / Upload / Delete)
+#  Accounts Store (Zero-Duplicate Merge / Upload / Paste / Delete)
 # ═══════════════════════════════════════════════════════════════════════
 def _extract_uid_pwd(entry: dict) -> Tuple[str, str]:
     uid = str(
@@ -123,7 +118,7 @@ def load_accounts_list() -> List[Dict[str, Any]]:
         if not ACCOUNTS_FILE.exists():
             return []
         try:
-            data = json.loads(ACCOUNTS_FILE.read_text(encoding="utf-8-sig"))
+            data = json.loads(ACCOUNTS_FILE.read_text(encoding="utf-8-sig") or "[]")
         except Exception:
             return []
         if isinstance(data, dict):
@@ -142,38 +137,28 @@ def load_accounts_list() -> List[Dict[str, Any]]:
             clean = dict(row)
             clean["uid"] = uid
             clean["password"] = pwd
-            if not clean.get("region"):
-                clean["region"] = "IND"
+            clean.setdefault("region", "IND")
             out.append(clean)
         return out
 
 
 def parse_accounts_blob(raw_text: str, filename: str = "") -> Tuple[List[Dict[str, Any]], int]:
-    """Parse JSON or TXT (uid:pass / uid|pass / uid,pass / uid pass) into normalized records."""
     text = (raw_text or "").strip()
     if not text:
         return [], 0
-
     parsed: List[Dict[str, Any]] = []
     invalid = 0
 
-    # Try JSON first if filename ends with .json or text starts with [ or {
     looks_json = filename.lower().endswith(".json") or text.startswith("[") or text.startswith("{")
     if looks_json:
         try:
             obj = json.loads(text)
             if isinstance(obj, dict):
-                if "accounts" in obj and isinstance(obj["accounts"], list):
-                    items = obj["accounts"]
-                elif _extract_uid_pwd(obj)[0]:
-                    items = [obj]
-                else:
-                    items = []
+                items = obj["accounts"] if isinstance(obj.get("accounts"), list) else ([obj] if _extract_uid_pwd(obj)[0] else [])
             elif isinstance(obj, list):
                 items = obj
             else:
                 items = []
-
             for item in items:
                 if isinstance(item, dict):
                     uid, pwd = _extract_uid_pwd(item)
@@ -187,9 +172,9 @@ def parse_accounts_blob(raw_text: str, filename: str = "") -> Tuple[List[Dict[st
                     else:
                         invalid += 1
                 elif isinstance(item, str):
-                    sub_p, sub_inv = parse_accounts_blob(item, filename="inline.txt")
-                    parsed.extend(sub_p)
-                    invalid += sub_inv
+                    sp, si = parse_accounts_blob(item, "inline.txt")
+                    parsed.extend(sp)
+                    invalid += si
                 else:
                     invalid += 1
             return parsed, invalid
@@ -197,31 +182,27 @@ def parse_accounts_blob(raw_text: str, filename: str = "") -> Tuple[List[Dict[st
             if filename.lower().endswith(".json"):
                 raise ValueError("Invalid JSON file format")
 
-    # Fallback: line-by-line text parser (uid:pass, uid|pass, uid,pass, uid pass)
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
-        # Handle optional region as 3rd token: uid:pass:IND
         parts = [p.strip() for p in re.split(r"[:|,\t]+", line) if p.strip()]
         if len(parts) < 2 and " " in line:
             parts = [p.strip() for p in line.split() if p.strip()]
         if len(parts) >= 2 and parts[0] and parts[1]:
-            rec = {
+            parsed.append({
                 "uid": parts[0],
                 "password": parts[1],
                 "region": (parts[2].upper() if len(parts) >= 3 and len(parts[2]) <= 6 else "IND"),
                 "nickname": parts[3] if len(parts) >= 4 else "",
                 "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-            }
-            parsed.append(rec)
+            })
         else:
             invalid += 1
     return parsed, invalid
 
 
 def merge_accounts_unique(incoming: List[Dict[str, Any]], invalid_count: int = 0) -> Dict[str, int]:
-    """Append only unique UIDs to accounts.json; existing accounts stay untouched."""
     with _FILE_LOCK:
         existing = load_accounts_list()
         seen = {str(a["uid"]).strip() for a in existing}
@@ -245,12 +226,7 @@ def merge_accounts_unique(incoming: List[Dict[str, Any]], invalid_count: int = 0
             added += 1
         if added > 0 or not ACCOUNTS_FILE.exists():
             _atomic_write_json(ACCOUNTS_FILE, existing)
-        return {
-            "added": added,
-            "duplicates": duplicates,
-            "invalid": invalid_count,
-            "total": len(existing),
-        }
+        return {"added": added, "duplicates": duplicates, "invalid": invalid_count, "total": len(existing)}
 
 
 def delete_accounts_by_uids(uids: List[str], delete_all: bool = False) -> Dict[str, int]:
@@ -262,61 +238,61 @@ def delete_accounts_by_uids(uids: List[str], delete_all: bool = False) -> Dict[s
             return {"removed": removed, "total": 0}
         drop = {str(u).strip() for u in uids if str(u).strip()}
         keep = [a for a in existing if str(a["uid"]).strip() not in drop]
-        removed = len(existing) - len(keep)
         _atomic_write_json(ACCOUNTS_FILE, keep)
-        return {"removed": removed, "total": len(keep)}
+        return {"removed": len(existing) - len(keep), "total": len(keep)}
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  Multi-Map Manager (Concurrent Per-Map Runners + Persisted maps.json)
+#  Multi-Map Manager (Uses New OB56 star_runner.Runner)
 # ═══════════════════════════════════════════════════════════════════════
 class MapManager:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._maps: Dict[str, Dict[str, Any]] = {}
-        self._runs: Dict[str, Dict[str, Any]] = {}  # map_id -> runtime handles
+        self._runs: Dict[str, Dict[str, Any]] = {}
         self._load_maps()
 
-    def _load_maps(self) -> None:
-        with self._lock:
-            if MAPS_FILE.exists():
-                try:
-                    raw = json.loads(MAPS_FILE.read_text(encoding="utf-8"))
-                    if isinstance(raw, list):
-                        for item in raw:
-                            if isinstance(item, dict) and item.get("id") and item.get("map_code"):
-                                self._maps[str(item["id"])] = self._normalize_map_cfg(item)
-                except Exception:
-                    pass
-            if not self._maps:
-                # Seed one default map so UI is ready right away
-                mid = uuid.uuid4().hex[:8]
-                self._maps[mid] = self._normalize_map_cfg({
-                    "id": mid,
-                    "label": "MAIN CRAFTLAND MAP",
-                    "map_code": DEFAULT_MAP_CODE,
-                    "map_time": 150.0,
-                    "delay_match": 5.0,
-                    "rounds": 9999,
-                    "bot_limit": 0,
-                })
-                self._save_maps()
-
-    def _normalize_map_cfg(self, item: dict) -> dict:
+    def _normalize(self, item: dict) -> dict:
         return {
             "id": str(item.get("id") or uuid.uuid4().hex[:8]),
             "label": str(item.get("label") or "").strip() or "CRAFTLAND MAP",
             "map_code": str(item.get("map_code") or "").strip(),
-            "map_time": max(1.0, float(item.get("map_time", 150.0))),
-            "delay_match": max(0.0, float(item.get("delay_match", 5.0))),
+            "region": str(item.get("region") or "IND").upper().strip() or "IND",
+            "map_time": max(10.0, float(item.get("map_time", 150.0))),
+            "delay_match": max(0.0, float(item.get("delay_match", 2.0))),
             "rounds": max(1, int(item.get("rounds", 9999))),
-            "bot_limit": max(0, int(item.get("bot_limit", 0))),  # 0 = all free accounts
+            "bot_limit": max(0, int(item.get("bot_limit", 0))),
             "created_at": str(item.get("created_at") or time.strftime("%Y-%m-%d %H:%M:%S")),
             "hist_joins": int(item.get("hist_joins", 0)),
             "hist_likes_ok": int(item.get("hist_likes_ok", 0)),
             "hist_likes_fail": int(item.get("hist_likes_fail", 0)),
             "hist_rounds": int(item.get("hist_rounds", 0)),
         }
+
+    def _load_maps(self) -> None:
+        with self._lock:
+            if MAPS_FILE.exists():
+                try:
+                    raw = json.loads(MAPS_FILE.read_text(encoding="utf-8") or "[]")
+                    if isinstance(raw, list):
+                        for item in raw:
+                            if isinstance(item, dict) and item.get("id") and item.get("map_code"):
+                                self._maps[str(item["id"])] = self._normalize(item)
+                except Exception:
+                    pass
+            if not self._maps:
+                mid = uuid.uuid4().hex[:8]
+                self._maps[mid] = self._normalize({
+                    "id": mid,
+                    "label": "MAIN MAP",
+                    "map_code": DEFAULT_MAP_CODE,
+                    "region": "IND",
+                    "map_time": 150.0,
+                    "delay_match": 2.0,
+                    "rounds": 9999,
+                    "bot_limit": 0,
+                })
+                self._save_maps()
 
     def _save_maps(self) -> None:
         with self._lock:
@@ -325,19 +301,15 @@ class MapManager:
     def add_map(self, data: dict) -> dict:
         code = str(data.get("map_code") or "").strip()
         if not code:
-            raise ValueError("Map code required hai")
-        engine.parse_map_code(code)  # raises ValueError if invalid format
-
-        label = str(data.get("label") or "").strip()
-        if not label:
-            label = f"MAP #{len(self._maps) + 1}"
-
-        cfg = self._normalize_map_cfg({
+            raise ValueError("Map code required")
+        proto.parse_map_code(code)
+        cfg = self._normalize({
             "id": uuid.uuid4().hex[:8],
-            "label": label,
+            "label": str(data.get("label") or "").strip() or f"MAP #{len(self._maps) + 1}",
             "map_code": code,
+            "region": str(data.get("region") or "IND").upper().strip() or "IND",
             "map_time": float(data.get("map_time", 150) or 150),
-            "delay_match": float(data.get("delay_match", 5) or 0),
+            "delay_match": float(data.get("delay_match", 2) or 0),
             "rounds": int(data.get("rounds", 9999) or 9999),
             "bot_limit": int(data.get("bot_limit", 0) or 0),
         })
@@ -352,14 +324,16 @@ class MapManager:
             if map_id not in self._maps:
                 raise KeyError("Map not found")
             cfg = dict(self._maps[map_id])
-            if "map_code" in data and str(data["map_code"]).strip():
+            if data.get("map_code"):
                 code = str(data["map_code"]).strip()
-                engine.parse_map_code(code)
+                proto.parse_map_code(code)
                 cfg["map_code"] = code
-            if "label" in data and str(data["label"]).strip():
+            if data.get("label"):
                 cfg["label"] = str(data["label"]).strip()
+            if data.get("region"):
+                cfg["region"] = str(data["region"]).upper().strip()
             if "map_time" in data:
-                cfg["map_time"] = max(1.0, float(data["map_time"]))
+                cfg["map_time"] = max(10.0, float(data["map_time"]))
             if "delay_match" in data:
                 cfg["delay_match"] = max(0.0, float(data["delay_match"]))
             if "rounds" in data:
@@ -382,74 +356,79 @@ class MapManager:
         with self._lock:
             if map_id not in self._maps:
                 raise KeyError("Map not found")
-            cur_run = self._runs.get(map_id)
-            if cur_run and cur_run["status"] in ("running", "stopping"):
-                raise RuntimeError("Ye map pehle se chal raha hai")
+            cur = self._runs.get(map_id)
+            if cur and cur["status"] in ("running", "stopping"):
+                raise RuntimeError("Map already running")
 
             cfg = dict(self._maps[map_id])
-            all_accounts = load_accounts_list()
-            if not all_accounts:
-                raise RuntimeError("Koi account nahi mila — pehle accounts upload ya generate karo")
+            all_accs = load_accounts_list()
+            if not all_accs:
+                raise RuntimeError("No accounts found — upload or generate accounts first")
 
             busy = self._busy_uids_locked()
-            free_accounts = [a for a in all_accounts if str(a["uid"]) not in busy]
-            if not free_accounts:
-                raise RuntimeError(f"Saare {len(all_accounts)} accounts dusre maps me busy hain")
+            free = [a for a in all_accs if str(a["uid"]) not in busy]
+            if not free:
+                raise RuntimeError(f"All {len(all_accs)} accounts are busy on other maps")
 
             limit = int(cfg.get("bot_limit") or 0)
-            chosen = free_accounts[:limit] if limit > 0 else free_accounts
+            chosen_raw = free[:limit] if limit > 0 else free
+            chosen = []
+            for idx, a in enumerate(chosen_raw, 1):
+                row = dict(a)
+                row.setdefault("id", idx)
+                row.setdefault("fail_streak", 0)
+                row.setdefault("banned", 0)
+                row.setdefault("status", "idle")
+                chosen.append(row)
             chosen_uids = {str(a["uid"]) for a in chosen}
 
-            stop_evt = threading.Event()
-            tracker = engine.MapTracker(map_id=map_id, map_code=cfg["map_code"], label=cfg["label"])
-            tracker.assigned_bots = len(chosen)
+            runner = runner_mod.Runner(
+                run_id=1,
+                user_id=1,
+                accounts=chosen,
+                map_code=cfg["map_code"],
+                match_time=float(cfg["map_time"]),
+                delay=float(cfg["delay_match"]),
+                rounds=int(cfg["rounds"]),
+                concurrency=max(1, len(chosen)),
+                like_api_url="",
+                job_id=map_id,
+                points_target=0,
+            )
+            runner.region_override = cfg.get("region") or "IND"
+            runner._start_writer = lambda: None
 
-            def _on_stat(ev_type: str, mid: str):
+            def _on_stat(ev: str, mid: str = map_id):
                 with self._lock:
                     m = self._maps.get(mid)
                     if not m:
                         return
-                    if ev_type == "join":
+                    if ev == "join":
                         m["hist_joins"] = int(m.get("hist_joins", 0)) + 1
-                    elif ev_type == "like_ok":
+                    elif ev == "like_ok":
                         m["hist_likes_ok"] = int(m.get("hist_likes_ok", 0)) + 1
-                    elif ev_type == "like_fail":
+                    elif ev == "like_fail":
                         m["hist_likes_fail"] = int(m.get("hist_likes_fail", 0)) + 1
-                    elif ev_type == "round":
+                    elif ev == "round":
                         m["hist_rounds"] = int(m.get("hist_rounds", 0)) + 1
                     self._save_maps()
 
-            tracker.on_stat_change = _on_stat
+            runner.on_stat_change = _on_stat
 
             run_info = {
                 "status": "running",
-                "stop_evt": stop_evt,
-                "tracker": tracker,
+                "runner": runner,
                 "assigned_uids": chosen_uids,
-                "started_at": time.time(),
                 "thread": None,
             }
             self._runs[map_id] = run_info
 
-            def _runner():
+            def _worker():
                 loop = asyncio.new_event_loop()
                 asyncio.set_event_loop(loop)
                 try:
-                    loop.run_until_complete(
-                        engine.main_async(
-                            chosen,
-                            cfg["map_code"],
-                            rejoin_delay=cfg["delay_match"],
-                            max_matches=len(chosen),
-                            lifetime=cfg["map_time"],
-                            rounds=cfg["rounds"],
-                            tracker=tracker,
-                            external_stop=stop_evt,
-                            use_hidden_split=False,
-                        )
-                    )
+                    loop.run_until_complete(runner.run())
                 except Exception as exc:
-                    tracker.log("err", f"Runner error: {type(exc).__name__}: {exc}")
                     _glog("err", f"[{cfg['label']}] runner error: {exc}")
                 finally:
                     try:
@@ -460,13 +439,13 @@ class MapManager:
                         if self._runs.get(map_id) is run_info:
                             run_info["status"] = "idle"
                             run_info["assigned_uids"] = set()
-                    _glog("info", f"Map stopped: {cfg['label']} (Joins={tracker.total_joins}, Likes={tracker.likes_ok})")
+                    _glog("info", f"Map stopped: {cfg['label']} (Joins={runner.total_joins}, Likes={runner.likes_sent})")
 
-            th = threading.Thread(target=_runner, name=f"MapRunner-{map_id}", daemon=True)
+            th = threading.Thread(target=_worker, name=f"StarMap-{map_id}", daemon=True)
             run_info["thread"] = th
             th.start()
 
-        _glog("ok", f"Map started: {cfg['label']} with {len(chosen)} bot(s)")
+        _glog("ok", f"Map started: {cfg['label']} · {len(chosen)} bot(s) · {cfg['region']}")
         return {"started": True, "assigned_bots": len(chosen)}
 
     def stop_map(self, map_id: str) -> dict:
@@ -475,9 +454,9 @@ class MapManager:
             if not run or run["status"] == "idle":
                 return {"stopped": True, "was_running": False}
             run["status"] = "stopping"
-            run["stop_evt"].set()
+            run["runner"].request_stop()
             lbl = self._maps.get(map_id, {}).get("label", map_id)
-        _glog("warn", f"Stopping map: {lbl} ...")
+        _glog("warn", f"Stopping map: {lbl}")
         return {"stopped": True, "was_running": True}
 
     def remove_map(self, map_id: str) -> dict:
@@ -487,15 +466,14 @@ class MapManager:
             run = self._runs.get(map_id)
             if run and run["status"] in ("running", "stopping"):
                 run["status"] = "stopping"
-                run["stop_evt"].set()
+                run["runner"].request_stop()
             removed = self._maps.pop(map_id)
             self._save_maps()
         _glog("warn", f"Map removed: {removed['label']}")
         return {"removed": True, "id": map_id}
 
     def start_all(self) -> dict:
-        started = 0
-        errors = []
+        started, errors = 0, []
         with self._lock:
             ids = list(self._maps.keys())
         for mid in ids:
@@ -503,7 +481,7 @@ class MapManager:
                 self.start_map(mid)
                 started += 1
             except Exception as e:
-                errors.append(f"{mid}: {e}")
+                errors.append(str(e))
         return {"started": started, "errors": errors}
 
     def stop_all(self) -> dict:
@@ -511,21 +489,20 @@ class MapManager:
         with self._lock:
             ids = list(self._runs.keys())
         for mid in ids:
-            res = self.stop_map(mid)
-            if res.get("was_running"):
+            if self.stop_map(mid).get("was_running"):
                 stopped += 1
         return {"stopped": stopped}
 
     def snapshot_all(self) -> Tuple[List[dict], dict]:
         with self._lock:
-            busy_uids = self._busy_uids_locked()
+            busy = self._busy_uids_locked()
             maps_out = []
             totals = {
                 "maps_total": len(self._maps),
                 "maps_running": 0,
                 "playing_now": 0,
                 "connecting_now": 0,
-                "assigned_bots": len(busy_uids),
+                "assigned_bots": len(busy),
                 "session_joins": 0,
                 "session_likes_ok": 0,
                 "session_likes_fail": 0,
@@ -536,19 +513,11 @@ class MapManager:
             for mid, cfg in self._maps.items():
                 run = self._runs.get(mid)
                 status = run["status"] if run else "idle"
-                tracker = run["tracker"] if run else None
-                live = tracker.snapshot() if tracker else {
-                    "assigned_bots": 0,
-                    "playing_now": 0,
-                    "connecting_now": 0,
-                    "total_joins": 0,
-                    "likes_ok": 0,
-                    "likes_fail": 0,
-                    "rounds_done": 0,
-                    "errors": 0,
-                    "uptime_sec": 0,
-                    "bots": [],
-                    "logs": [],
+                live = run["runner"].snapshot() if (run and run.get("runner")) else {
+                    "assigned_bots": 0, "playing_now": 0, "connecting_now": 0,
+                    "total_joins": 0, "unique_joined": 0, "likes_ok": 0,
+                    "likes_fail": 0, "rounds_done": 0, "uptime_sec": 0,
+                    "bots": [], "logs": [],
                 }
                 if status in ("running", "stopping"):
                     totals["maps_running"] += 1
@@ -560,12 +529,7 @@ class MapManager:
                 totals["hist_joins"] += int(cfg.get("hist_joins", 0))
                 totals["hist_likes_ok"] += int(cfg.get("hist_likes_ok", 0))
                 totals["hist_likes_fail"] += int(cfg.get("hist_likes_fail", 0))
-
-                maps_out.append({
-                    **cfg,
-                    "status": status,
-                    "live": live,
-                })
+                maps_out.append({**cfg, "status": status, "live": live})
             return maps_out, totals
 
 
@@ -573,7 +537,7 @@ MAP_MGR = MapManager()
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  Background Guest Generator & Guild Join Managers
+#  Background Guest Generator Manager (STAR OB56)
 # ═══════════════════════════════════════════════════════════════════════
 _GEN_STATE: Dict[str, Any] = {
     "running": False,
@@ -581,23 +545,14 @@ _GEN_STATE: Dict[str, Any] = {
     "target": 0,
     "created": 0,
     "stop_evt": None,
-    "logs": deque(maxlen=120),
-}
-
-_GUILD_STATE: Dict[str, Any] = {
-    "running": False,
-    "clan_id": "",
-    "total": 0,
-    "ok": 0,
-    "fail": 0,
-    "logs": deque(maxlen=120),
+    "logs": deque(maxlen=100),
 }
 
 
-def _start_guest_gen(count: int, region: str, prefix: str = "STAR") -> dict:
+def _start_guest_gen(count: int, region: str, prefix: str = "STAR", bio_text: str = DEFAULT_BIO) -> dict:
     with _STATE_LOCK:
         if _GEN_STATE["running"]:
-            raise RuntimeError("Generator pehle se chal raha hai")
+            raise RuntimeError("Generator already running")
         stop_evt = threading.Event()
         _GEN_STATE.update({
             "running": True,
@@ -616,142 +571,51 @@ def _start_guest_gen(count: int, region: str, prefix: str = "STAR") -> dict:
 
     def _worker():
         try:
-            _glog("info", f"Guest Generator started: {count} acc(s) · {region}")
-            res = star_gen.generate_batch(
+            _glog("info", f"STAR Gen started: {count}x {region} (prefix={prefix})")
+            res = star_gen.generate_accounts(
                 count=count,
                 region=region,
-                workers=max(1, int(getattr(star_gen, "WORKER_COUNT", 4) or 4)),
-                stop_evt=stop_evt,
-                prefix=prefix or "STAR",
-                active_mode=True,
-                bio_text=console_compat.DEFAULT_BIO,
+                name_prefix=prefix,
+                bio_text=bio_text or DEFAULT_BIO,
                 output_filename=str(ACCOUNTS_FILE),
+                stop_evt=stop_evt,
                 callback=_cb,
             )
             with _STATE_LOCK:
                 _GEN_STATE["created"] = len(res)
-            _glog("ok", f"Guest Generator done: {len(res)}/{count} created")
+            _glog("ok", f"STAR Gen finished: {len(res)}/{count} created")
         except Exception as e:
             _cb(f"[ERR] {e}")
-            _glog("err", f"Guest Generator error: {e}")
+            _glog("err", f"STAR Gen error: {e}")
         finally:
             with _STATE_LOCK:
                 _GEN_STATE["running"] = False
 
-    threading.Thread(target=_worker, name="WebGuestGen", daemon=True).start()
+    threading.Thread(target=_worker, name="StarWebGen", daemon=True).start()
     return {"started": True, "count": count, "region": region}
 
 
-def _start_guild_join(clan_id: str) -> dict:
-    if not str(clan_id).isdigit():
-        raise ValueError("Guild ID sirf digits hona chahiye")
-    accounts = load_accounts_list()
-    if not accounts:
-        raise RuntimeError("Koi account nahi mila")
-    with _STATE_LOCK:
-        if _GUILD_STATE["running"]:
-            raise RuntimeError("Guild join pehle se chal raha hai")
-        _GUILD_STATE.update({
-            "running": True,
-            "clan_id": str(clan_id),
-            "total": len(accounts),
-            "ok": 0,
-            "fail": 0,
-        })
-        _GUILD_STATE["logs"].clear()
-
-    def _log_g(msg: str):
-        with _STATE_LOCK:
-            _GUILD_STATE["logs"].append({"ts": time.strftime("%H:%M:%S"), "msg": msg})
-
-    def _worker():
-        try:
-            if pm.USE_PROXIES:
-                pm.load_proxies(log_fn=_log_g)
-            _glog("info", f"Guild Join started: {len(accounts)} accounts -> clan {clan_id}")
-
-            def _one(item):
-                i, acc = item
-                uid = str(acc["uid"])
-                pwd = str(acc["password"])
-                reg = str(acc.get("region") or "IND").upper()
-                tag = f"[{i}/{len(accounts)}·{uid}]"
-                dev = pm.generate_device_profile(uid, reg)
-                px = pm.acquire_proxy(uid) if pm.USE_PROXIES else None
-                try:
-                    s = protocol.login(uid, pwd, region=reg, proxy=px, device=dev)
-                    active_px = s.get("proxy") or px
-                    code, txt = console_compat.send_clan_join(s["jwt"], clan_id, reg, proxy=active_px)
-                    if code == 200:
-                        with _STATE_LOCK:
-                            _GUILD_STATE["ok"] += 1
-                        _log_g(f"[OK] {tag} ♥ sent ({dev['model']} · {pm.mask_proxy(active_px)})")
-                    else:
-                        with _STATE_LOCK:
-                            _GUILD_STATE["fail"] += 1
-                        _log_g(f"[ERR] {tag} HTTP {code}: {str(txt)[:80]}")
-                except Exception as e:
-                    with _STATE_LOCK:
-                        _GUILD_STATE["fail"] += 1
-                    _log_g(f"[ERR] {tag} {str(e)[:100]}")
-                finally:
-                    pm.release_proxy(uid)
-
-            with ThreadPoolExecutor(max_workers=max(1, min(8, len(accounts)))) as ex:
-                list(ex.map(_one, list(enumerate(accounts, 1))))
-            _glog("ok", f"Guild Join done: OK {_GUILD_STATE['ok']} · FAIL {_GUILD_STATE['fail']}")
-        finally:
-            with _STATE_LOCK:
-                _GUILD_STATE["running"] = False
-
-    threading.Thread(target=_worker, name="WebGuildJoin", daemon=True).start()
-    return {"started": True, "total": len(accounts), "clan_id": str(clan_id)}
-
-
 # ═══════════════════════════════════════════════════════════════════════
-#  Background Proxy Warm-Up on Boot (Non-blocking for fast Railway healthcheck)
-# ═══════════════════════════════════════════════════════════════════════
-def _warmup_proxies():
-    if pm.USE_PROXIES:
-        try:
-            pm.load_proxies(log_fn=lambda m: _glog("info", m))
-        except Exception as e:
-            _glog("warn", f"Initial proxy warmup note: {e}")
-
-
-threading.Thread(target=_warmup_proxies, name="ProxyWarmup", daemon=True).start()
-
-
-# ═══════════════════════════════════════════════════════════════════════
-#  API Routes (All in Same Root — Zero Subfolders)
+#  Flat API Routes (Same Root — Zero Subfolders)
 # ═══════════════════════════════════════════════════════════════════════
 @app.get("/health")
 def health():
-    return jsonify({"ok": True, "service": "STAR NEON CONSOLE", "ts": int(time.time())})
+    return jsonify({"ok": True, "service": "STAR OB56", "ts": int(time.time())})
 
 
 @app.get("/api/state")
 def api_state():
     accounts = load_accounts_list()
     maps_list, totals = MAP_MGR.snapshot_all()
-    pstats = pm.proxy_stats()
     with _STATE_LOCK:
         gen_snap = {
             "running": _GEN_STATE["running"],
             "region": _GEN_STATE["region"],
             "target": _GEN_STATE["target"],
             "created": _GEN_STATE["created"],
-            "logs": list(_GEN_STATE["logs"])[-60:],
+            "logs": list(_GEN_STATE["logs"])[-50:],
         }
-        guild_snap = {
-            "running": _GUILD_STATE["running"],
-            "clan_id": _GUILD_STATE["clan_id"],
-            "total": _GUILD_STATE["total"],
-            "ok": _GUILD_STATE["ok"],
-            "fail": _GUILD_STATE["fail"],
-            "logs": list(_GUILD_STATE["logs"])[-60:],
-        }
-        glogs = list(_GLOBAL_LOGS)[-100:]
+        glogs = list(_GLOBAL_LOGS)[-80:]
 
     return jsonify({
         "ok": True,
@@ -759,16 +623,9 @@ def api_state():
         "accounts_free": max(0, len(accounts) - totals["assigned_bots"]),
         "totals": totals,
         "maps": maps_list,
-        "proxy": {
-            **pstats,
-            "enabled": pm.USE_PROXIES,
-            "url": pm.PROXY_LIST_URL,
-            "has_socks": pm.HAS_SOCKS,
-        },
         "generator": gen_snap,
-        "guild": guild_snap,
         "logs": glogs,
-        "regions": getattr(star_gen, "ALL_SERVERS", ["IND", "BD", "BR", "USA", "SG", "ID", "TH", "VN", "ME", "PK"]),
+        "default_bio": DEFAULT_BIO,
     })
 
 
@@ -791,8 +648,7 @@ def api_maps_add():
 def api_maps_update(map_id: str):
     data = request.get_json(silent=True) or {}
     try:
-        cfg = MAP_MGR.update_map(map_id, data)
-        return jsonify({"ok": True, "map": cfg})
+        return jsonify({"ok": True, "map": MAP_MGR.update_map(map_id, data)})
     except KeyError:
         return jsonify({"ok": False, "error": "Map not found"}), 404
     except Exception as e:
@@ -802,8 +658,7 @@ def api_maps_update(map_id: str):
 @app.post("/api/maps/<map_id>/start")
 def api_maps_start(map_id: str):
     try:
-        res = MAP_MGR.start_map(map_id)
-        return jsonify({"ok": True, **res})
+        return jsonify({"ok": True, **MAP_MGR.start_map(map_id)})
     except KeyError:
         return jsonify({"ok": False, "error": "Map not found"}), 404
     except Exception as e:
@@ -812,64 +667,53 @@ def api_maps_start(map_id: str):
 
 @app.post("/api/maps/<map_id>/stop")
 def api_maps_stop(map_id: str):
-    res = MAP_MGR.stop_map(map_id)
-    return jsonify({"ok": True, **res})
+    return jsonify({"ok": True, **MAP_MGR.stop_map(map_id)})
 
 
 @app.post("/api/maps/<map_id>/remove")
 def api_maps_remove(map_id: str):
     try:
-        res = MAP_MGR.remove_map(map_id)
-        return jsonify({"ok": True, **res})
+        return jsonify({"ok": True, **MAP_MGR.remove_map(map_id)})
     except KeyError:
         return jsonify({"ok": False, "error": "Map not found"}), 404
 
 
 @app.post("/api/maps/start-all")
 def api_maps_start_all():
-    res = MAP_MGR.start_all()
-    return jsonify({"ok": True, **res})
+    return jsonify({"ok": True, **MAP_MGR.start_all()})
 
 
 @app.post("/api/maps/stop-all")
 def api_maps_stop_all():
-    res = MAP_MGR.stop_all()
-    return jsonify({"ok": True, **res})
+    return jsonify({"ok": True, **MAP_MGR.stop_all()})
 
 
 @app.get("/api/accounts")
 def api_accounts_list():
     q = (request.args.get("q") or "").strip().lower()
     page = max(1, int(request.args.get("page", 1) or 1))
-    per = max(10, min(200, int(request.args.get("per", 50) or 50)))
+    per = max(10, min(100, int(request.args.get("per", 30) or 30)))
     all_acc = load_accounts_list()
-    if q:
-        filtered = [
-            a for a in all_acc
-            if q in str(a.get("uid", "")).lower()
-            or q in str(a.get("nickname") or a.get("name") or a.get("ingame_name") or "").lower()
-            or q in str(a.get("region", "")).lower()
-        ]
-    else:
-        filtered = all_acc
-    total = len(filtered)
+    filtered = [
+        a for a in all_acc
+        if not q
+        or q in str(a.get("uid", "")).lower()
+        or q in str(a.get("nickname") or a.get("name") or a.get("ingame_name") or "").lower()
+        or q in str(a.get("region", "")).lower()
+    ]
     start = (page - 1) * per
-    slice_items = filtered[start:start + per]
-    rows = []
-    for a in slice_items:
-        rows.append({
-            "uid": a.get("uid", ""),
-            "nickname": a.get("nickname") or a.get("ingame_name") or a.get("name") or "-",
-            "region": a.get("region") or "IND",
-            "account_id": a.get("account_id") or a.get("ingame_uid") or "-",
-            "created_at": a.get("created_at") or "-",
-        })
+    rows = [{
+        "uid": a.get("uid", ""),
+        "nickname": a.get("nickname") or a.get("name") or a.get("ingame_name") or "-",
+        "region": a.get("region") or "IND",
+        "account_id": a.get("account_id") or "-",
+    } for a in filtered[start:start + per]]
     return jsonify({
         "ok": True,
         "total": len(all_acc),
-        "filtered": total,
+        "filtered": len(filtered),
         "page": page,
-        "pages": max(1, (total + per - 1) // per),
+        "pages": max(1, (len(filtered) + per - 1) // per),
         "accounts": rows,
     })
 
@@ -878,22 +722,16 @@ def api_accounts_list():
 def api_accounts_upload():
     files = request.files.getlist("file")
     if not files:
-        return jsonify({"ok": False, "error": "Koi file select nahi ki gayi"}), 400
-    all_incoming: List[Dict[str, Any]] = []
-    total_invalid = 0
+        return jsonify({"ok": False, "error": "No file selected"}), 400
+    incoming, total_inv = [], 0
     try:
         for f in files:
-            raw_bytes = f.read()
-            text = raw_bytes.decode("utf-8-sig", errors="replace")
-            parsed, inv = parse_accounts_blob(text, filename=f.filename or "")
-            all_incoming.extend(parsed)
-            total_invalid += inv
-        stats = merge_accounts_unique(all_incoming, invalid_count=total_invalid)
-        _glog(
-            "ok",
-            f"Accounts upload: +{stats['added']} added, {stats['duplicates']} duplicates skipped, "
-            f"{stats['invalid']} invalid · Total={stats['total']}",
-        )
+            text = f.read().decode("utf-8-sig", errors="replace")
+            p, inv = parse_accounts_blob(text, f.filename or "")
+            incoming.extend(p)
+            total_inv += inv
+        stats = merge_accounts_unique(incoming, total_inv)
+        _glog("ok", f"Upload: +{stats['added']} added, {stats['duplicates']} dupes skipped (Total {stats['total']})")
         return jsonify({"ok": True, **stats})
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 400
@@ -904,14 +742,11 @@ def api_accounts_paste():
     data = request.get_json(silent=True) or {}
     text = str(data.get("text") or "").strip()
     if not text:
-        return jsonify({"ok": False, "error": "Account text ya JSON paste karo"}), 400
+        return jsonify({"ok": False, "error": "Paste uid:pass or JSON"}), 400
     try:
-        parsed, inv = parse_accounts_blob(text, filename="")
-        stats = merge_accounts_unique(parsed, invalid_count=inv)
-        _glog(
-            "ok",
-            f"Accounts paste: +{stats['added']} added, {stats['duplicates']} duplicates skipped · Total={stats['total']}",
-        )
+        p, inv = parse_accounts_blob(text)
+        stats = merge_accounts_unique(p, inv)
+        _glog("ok", f"Paste: +{stats['added']} added, {stats['duplicates']} dupes skipped (Total {stats['total']})")
         return jsonify({"ok": True, **stats})
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 400
@@ -920,17 +755,14 @@ def api_accounts_paste():
 @app.post("/api/accounts/delete")
 def api_accounts_delete():
     data = request.get_json(silent=True) or {}
-    delete_all = bool(data.get("all"))
-    uids = data.get("uids") or []
-    res = delete_accounts_by_uids(uids, delete_all=delete_all)
-    _glog("warn", f"Accounts deleted: {res['removed']} removed · Remaining={res['total']}")
+    res = delete_accounts_by_uids(data.get("uids") or [], delete_all=bool(data.get("all")))
+    _glog("warn", f"Accounts deleted: {res['removed']} removed (Total {res['total']})")
     return jsonify({"ok": True, **res})
 
 
 @app.get("/api/accounts/download")
 def api_accounts_download():
-    accounts = load_accounts_list()
-    buf = io.BytesIO(json.dumps(accounts, indent=2, ensure_ascii=False).encode("utf-8"))
+    buf = io.BytesIO(json.dumps(load_accounts_list(), indent=2, ensure_ascii=False).encode("utf-8"))
     buf.seek(0)
     return send_file(buf, mimetype="application/json", as_attachment=True, download_name="accounts.json")
 
@@ -941,9 +773,9 @@ def api_accounts_generate():
     count = max(1, min(500, int(data.get("count", 5) or 5)))
     region = str(data.get("region") or "IND").upper().strip() or "IND"
     prefix = str(data.get("prefix") or "STAR").strip() or "STAR"
+    bio = str(data.get("bio") or DEFAULT_BIO).strip() or DEFAULT_BIO
     try:
-        res = _start_guest_gen(count=count, region=region, prefix=prefix)
-        return jsonify({"ok": True, **res})
+        return jsonify({"ok": True, **_start_guest_gen(count, region, prefix, bio)})
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 400
 
@@ -954,604 +786,431 @@ def api_accounts_generate_stop():
         evt = _GEN_STATE.get("stop_evt")
         if evt is not None:
             evt.set()
-    _glog("warn", "Guest Generator stop requested")
+    _glog("warn", "Guest generator stop requested")
     return jsonify({"ok": True})
 
 
-@app.post("/api/proxies/refresh")
-def api_proxies_refresh():
-    data = request.get_json(silent=True) or {}
-    new_url = str(data.get("url") or "").strip()
-    if new_url:
-        pm.set_proxy_url(new_url)
-        star_gen.Config.PROXY_LIST_URL = pm.PROXY_LIST_URL
-    try:
-        proxies = pm.download_proxies(url=pm.PROXY_LIST_URL, log_fn=lambda m: _glog("info", m))
-        return jsonify({"ok": True, "count": len(proxies), "stats": pm.proxy_stats(), "url": pm.PROXY_LIST_URL})
-    except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 400
-
-
-@app.post("/api/proxies/toggle")
-def api_proxies_toggle():
-    data = request.get_json(silent=True) or {}
-    enabled = bool(data.get("enabled"))
-    pm.set_use_proxies(enabled)
-    star_gen.Config.USE_PROXIES = enabled
-    _glog("info", f"Proxy Mode {'ENABLED' if enabled else 'DISABLED'}")
-    return jsonify({"ok": True, "enabled": enabled})
-
-
-@app.post("/api/guild/join")
-def api_guild_join():
-    data = request.get_json(silent=True) or {}
-    clan_id = str(data.get("clan_id") or "").strip()
-    try:
-        res = _start_guild_join(clan_id)
-        return jsonify({"ok": True, **res})
-    except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 400
-
-
 # ═══════════════════════════════════════════════════════════════════════
-#  Embedded Dark Cyber Neon-Blue Web UI (Zero Subfolders)
+#  Compact Lovable-Style Dark Cyber UI (Embedded Single-File)
 # ═══════════════════════════════════════════════════════════════════════
 HTML_UI = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>STAR · NEON CLOUD CONSOLE</title>
+<title>STAR · OB56 Cloud Panel</title>
 <style>
   :root {
-    --bg: #040710;
-    --bg2: #080f1e;
-    --card: rgba(10, 18, 36, 0.86);
-    --card-border: rgba(0, 229, 255, 0.22);
+    --bg: #09090b;
+    --surface: #11131a;
+    --surface2: #161923;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-hi: rgba(0, 229, 255, 0.35);
     --cyan: #00e5ff;
     --blue: #3b82f6;
-    --indigo: #6366f1;
-    --emerald: #10b981;
+    --green: #10b981;
     --amber: #f59e0b;
     --rose: #f43f5e;
-    --text: #e6f1ff;
-    --muted: #8499b8;
+    --text: #f4f4f5;
+    --muted: #a1a1aa;
     --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    --sans: system-ui, -apple-system, Segoe UI, Roboto, Inter, sans-serif;
+    --sans: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
     font-family: var(--sans);
     background:
-      radial-gradient(circle at 15% 0%, rgba(0, 229, 255, 0.13), transparent 42%),
-      radial-gradient(circle at 85% 15%, rgba(59, 130, 246, 0.14), transparent 45%),
-      linear-gradient(180deg, #03060e 0%, #060b18 100%);
+      radial-gradient(600px 260px at 50% -40px, rgba(0, 229, 255, 0.14), transparent 70%),
+      var(--bg);
     color: var(--text);
     min-height: 100vh;
-    overflow-x: hidden;
+    font-size: 13px;
+    line-height: 1.45;
   }
-  body::before {
-    content: "";
-    position: fixed; inset: 0; pointer-events: none; z-index: 0;
-    background-image:
-      linear-gradient(rgba(0, 229, 255, 0.035) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(0, 229, 255, 0.035) 1px, transparent 1px);
-    background-size: 36px 36px;
-  }
-  .wrap { position: relative; z-index: 1; max-width: 1280px; margin: 0 auto; padding: 18px 16px 60px; }
+  .shell { max-width: 780px; margin: 0 auto; padding: 14px 12px 48px; }
 
-  /* Header */
-  .topbar {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 12px; padding: 14px 18px; border-radius: 16px;
-    background: var(--card); border: 1px solid var(--card-border);
-    box-shadow: 0 0 30px rgba(0, 229, 255, 0.08);
-    backdrop-filter: blur(12px); margin-bottom: 18px;
+  /* Compact Lovable Header */
+  .hdr {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 14px; border-radius: 12px;
+    background: var(--surface); border: 1px solid var(--border);
+    margin-bottom: 10px; flex-wrap: wrap;
   }
-  .brand { display: flex; align-items: center; gap: 12px; }
-  .logo-badge {
-    width: 44px; height: 44px; border-radius: 12px;
-    display: grid; place-items: center; font-weight: 900; font-size: 18px;
-    background: linear-gradient(135deg, #00e5ff, #2563eb);
-    color: #020617; box-shadow: 0 0 18px rgba(0, 229, 255, 0.45);
-    letter-spacing: 1px;
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .mark {
+    width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center;
+    background: linear-gradient(135deg, var(--cyan), var(--blue));
+    color: #040710; font-weight: 900; font-size: 15px;
+    box-shadow: 0 0 14px rgba(0, 229, 255, 0.35);
   }
-  .brand h1 { font-size: 19px; font-weight: 800; letter-spacing: 1.2px; color: #fff; }
-  .brand h1 span { color: var(--cyan); }
-  .brand-sub { font-size: 12px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; margin-top: 2px; }
-  .live-dot {
-    display: inline-block; width: 8px; height: 8px; border-radius: 50%;
-    background: var(--emerald); box-shadow: 0 0 10px var(--emerald); margin-right: 5px;
-    animation: pulse 1.6s infinite;
+  .b-title { font-size: 14px; font-weight: 800; letter-spacing: 0.4px; display: flex; align-items: center; gap: 6px; }
+  .b-title span { color: var(--cyan); }
+  .b-sub { font-size: 11px; color: var(--muted); }
+  .dot {
+    width: 7px; height: 7px; border-radius: 50%; background: var(--green);
+    display: inline-block; box-shadow: 0 0 8px var(--green);
   }
-  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
-  .top-pills { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  .pill {
-    font-size: 12px; font-weight: 600; padding: 6px 11px; border-radius: 999px;
-    background: rgba(59, 130, 246, 0.12); border: 1px solid rgba(0, 229, 255, 0.28);
-    color: var(--cyan); text-decoration: none;
-  }
-  .pill.green { background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.4); color: #34d399; }
-  .pill.rose { background: rgba(244, 63, 94, 0.14); border-color: rgba(244, 63, 94, 0.4); color: #fb7185; }
+  .hdr-r { display: flex; align-items: center; gap: 6px; }
 
-  /* KPI Grid */
-  .kpi-grid {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
-    gap: 12px; margin-bottom: 18px;
+  /* Compact 4-stat bar */
+  .stats {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+    margin-bottom: 10px;
   }
-  .kpi {
-    background: var(--card); border: 1px solid var(--card-border); border-radius: 14px;
-    padding: 14px 16px; position: relative; overflow: hidden;
+  .st {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    padding: 9px 10px;
   }
-  .kpi::after {
-    content: ""; position: absolute; left: 0; top: 0; width: 3px; height: 100%;
-    background: linear-gradient(180deg, var(--cyan), var(--blue));
-  }
-  .kpi.green::after { background: linear-gradient(180deg, #34d399, #059669); }
-  .kpi.amber::after { background: linear-gradient(180deg, #fbbf24, #d97706); }
-  .kpi.rose::after { background: linear-gradient(180deg, #fb7185, #e11d48); }
-  .kpi-lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 0.9px; color: var(--muted); }
-  .kpi-val { font-size: 26px; font-weight: 800; margin-top: 4px; color: #fff; font-family: var(--mono); }
-  .kpi-sub { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+  .st .k { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
+  .st .v { font-size: 18px; font-weight: 800; font-family: var(--mono); margin-top: 2px; color: #fff; }
+  .st .v.g { color: #34d399; }
+  .st .v.c { color: var(--cyan); }
+  .st .v.p { color: #fb7185; }
+  .st .s { font-size: 10.5px; color: var(--muted); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-  /* Tabs */
-  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
-  .tab-btn {
-    border: 1px solid rgba(59, 130, 246, 0.3); background: rgba(10, 18, 36, 0.75);
-    color: var(--muted); padding: 9px 16px; border-radius: 10px; font-weight: 700;
-    font-size: 13px; cursor: pointer; transition: 0.18s;
+  /* Segmented Lovable Tabs */
+  .seg {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+    background: var(--surface); border: 1px solid var(--border);
+    padding: 4px; border-radius: 10px; margin-bottom: 10px;
   }
-  .tab-btn:hover { color: #fff; border-color: var(--cyan); }
-  .tab-btn.active {
-    background: linear-gradient(135deg, rgba(0, 229, 255, 0.2), rgba(59, 130, 246, 0.26));
-    border-color: var(--cyan); color: #fff; box-shadow: 0 0 16px rgba(0, 229, 255, 0.2);
+  .seg button {
+    border: 0; background: transparent; color: var(--muted); font-weight: 700;
+    font-size: 12px; padding: 7px 6px; border-radius: 7px; cursor: pointer; transition: 0.15s;
+  }
+  .seg button:hover { color: #fff; }
+  .seg button.active {
+    background: rgba(0, 229, 255, 0.14); color: var(--cyan);
+    box-shadow: inset 0 0 0 1px rgba(0, 229, 255, 0.35);
   }
   .pane { display: none; }
   .pane.active { display: block; }
 
-  /* Cards & Forms */
+  /* Cards & Compact Inputs */
   .card {
-    background: var(--card); border: 1px solid var(--card-border);
-    border-radius: 15px; padding: 16px; margin-bottom: 16px;
-    backdrop-filter: blur(10px);
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px; margin-bottom: 10px;
   }
-  .card-head {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 10px; margin-bottom: 14px; padding-bottom: 10px;
-    border-bottom: 1px solid rgba(255,255,255,0.07);
+  .ch {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-bottom: 10px;
   }
-  .card-title { font-size: 15px; font-weight: 800; letter-spacing: 0.5px; color: var(--cyan); }
-  .form-grid {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px;
+  .ct { font-size: 12.5px; font-weight: 700; color: #fff; display: flex; align-items: center; gap: 6px; }
+  .ct small { color: var(--muted); font-weight: 500; font-size: 11px; }
+
+  .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 7px; }
+  .f label { display: block; font-size: 10px; color: var(--muted); margin-bottom: 3px; text-transform: uppercase; font-weight: 600; }
+  .f input, .f select, .f textarea {
+    width: 100%; background: #0a0c12; border: 1px solid var(--border); color: #fff;
+    border-radius: 8px; padding: 7px 9px; font-size: 12px; outline: none; font-family: var(--sans);
   }
-  .field label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 5px; font-weight: 600; text-transform: uppercase; }
-  .field input, .field select, .field textarea {
-    width: 100%; background: #050a16; border: 1px solid rgba(59, 130, 246, 0.35);
-    color: #fff; border-radius: 9px; padding: 9px 11px; font-size: 13px; outline: none;
-    font-family: var(--sans);
-  }
-  .field input.mono, .field textarea.mono { font-family: var(--mono); font-size: 12.5px; }
-  .field input:focus, .field select:focus, .field textarea:focus {
-    border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.14);
-  }
+  .f input.m, .f textarea.m { font-family: var(--mono); font-size: 11.5px; }
+  .f input:focus, .f select:focus, .f textarea:focus { border-color: var(--cyan); }
 
   /* Buttons */
   .btn {
-    border: 1px solid transparent; border-radius: 9px; padding: 9px 14px;
-    font-weight: 700; font-size: 12.5px; cursor: pointer; transition: 0.15s;
-    display: inline-flex; align-items: center; gap: 6px; text-decoration: none;
+    border: 1px solid var(--border); background: var(--surface2); color: var(--text);
+    padding: 6px 11px; border-radius: 8px; font-size: 11.5px; font-weight: 700;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+    text-decoration: none; transition: 0.15s;
   }
-  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-  .btn-primary {
-    background: linear-gradient(135deg, #00e5ff, #2563eb); color: #020617;
-    box-shadow: 0 0 14px rgba(0, 229, 255, 0.25);
-  }
-  .btn-primary:hover { filter: brightness(1.08); }
-  .btn-green { background: rgba(16, 185, 129, 0.18); border-color: #10b981; color: #34d399; }
-  .btn-green:hover { background: rgba(16, 185, 129, 0.3); }
-  .btn-rose { background: rgba(244, 63, 94, 0.16); border-color: #f43f5e; color: #fb7185; }
-  .btn-rose:hover { background: rgba(244, 63, 94, 0.28); }
-  .btn-ghost { background: rgba(59, 130, 246, 0.12); border-color: rgba(59, 130, 246, 0.35); color: #93c5fd; }
-  .btn-ghost:hover { border-color: var(--cyan); color: #fff; }
-  .btn-sm { padding: 6px 10px; font-size: 11.5px; border-radius: 7px; }
+  .btn:hover { border-color: var(--border-hi); color: #fff; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-c { background: linear-gradient(135deg, var(--cyan), var(--blue)); color: #040710; border: 0; }
+  .btn-c:hover { filter: brightness(1.08); color: #040710; }
+  .btn-g { background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.45); color: #34d399; }
+  .btn-r { background: rgba(244, 63, 94, 0.14); border-color: rgba(244, 63, 94, 0.45); color: #fb7185; }
+  .btn-xs { padding: 4px 8px; font-size: 11px; border-radius: 6px; }
 
-  /* Maps Grid */
-  .maps-grid {
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px;
+  /* Compact Map Item */
+  .map-list { display: flex; flex-direction: column; gap: 8px; }
+  .mitem {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 11px; padding: 10px 12px;
   }
-  .map-card {
-    background: rgba(8, 15, 31, 0.92); border: 1px solid rgba(59, 130, 246, 0.3);
-    border-radius: 14px; padding: 15px; display: flex; flex-direction: column; gap: 12px;
-    transition: border-color 0.2s;
+  .mitem.live { border-color: rgba(16, 185, 129, 0.55); }
+  .mhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .mname { font-weight: 800; font-size: 13px; color: #fff; }
+  .mcode {
+    font-family: var(--mono); font-size: 11px; color: var(--cyan);
+    background: rgba(0, 229, 255, 0.08); padding: 2px 7px; border-radius: 6px;
+    cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    display: inline-block; margin-top: 4px;
   }
-  .map-card.running {
-    border-color: rgba(16, 185, 129, 0.65);
-    box-shadow: 0 0 22px rgba(16, 185, 129, 0.12);
+  .pill {
+    font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 999px;
+    text-transform: uppercase; letter-spacing: 0.5px;
   }
-  .map-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-  .map-name { font-size: 15px; font-weight: 800; color: #fff; }
-  .map-code {
-    font-family: var(--mono); font-size: 11.5px; color: var(--cyan);
-    background: rgba(0, 229, 255, 0.08); border: 1px dashed rgba(0, 229, 255, 0.35);
-    padding: 5px 8px; border-radius: 7px; cursor: pointer; word-break: break-all;
-    margin-top: 5px; display: inline-block;
-  }
-  .map-code:hover { background: rgba(0, 229, 255, 0.16); }
-  .badge {
-    font-size: 10.5px; font-weight: 800; padding: 4px 9px; border-radius: 999px;
-    text-transform: uppercase; letter-spacing: 0.7px; white-space: nowrap;
-  }
-  .badge-live { background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid #10b981; }
-  .badge-stop { background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid #f59e0b; }
-  .badge-idle { background: rgba(148, 163, 184, 0.14); color: #94a3b8; border: 1px solid rgba(148,163,184,0.3); }
+  .p-live { background: rgba(16, 185, 129, 0.16); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.45); }
+  .p-stop { background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.45); }
+  .p-idle { background: rgba(255,255,255,0.05); color: var(--muted); border: 1px solid var(--border); }
 
-  .stat-row {
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+  .mchips {
+    display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0;
+    font-family: var(--mono); font-size: 11px;
   }
-  .mini-stat {
-    background: #050a16; border: 1px solid rgba(255,255,255,0.06);
-    border-radius: 9px; padding: 8px; text-align: center;
+  .chip {
+    background: #0a0c12; border: 1px solid var(--border); border-radius: 6px;
+    padding: 3px 7px; color: var(--muted);
   }
-  .mini-stat .v { font-family: var(--mono); font-size: 16px; font-weight: 800; color: #fff; }
-  .mini-stat .v.green { color: #34d399; }
-  .mini-stat .v.cyan { color: var(--cyan); }
-  .mini-stat .v.pink { color: #fb7185; }
-  .mini-stat .v.amber { color: #fbbf24; }
-  .mini-stat .k { font-size: 10px; color: var(--muted); text-transform: uppercase; margin-top: 2px; }
+  .chip b { color: #fff; }
+  .chip.g b { color: #34d399; }
+  .chip.p b { color: #fb7185; }
+  .chip.c b { color: var(--cyan); }
+  .macts { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 
-  .meta-line {
-    font-size: 11.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 10px;
-    font-family: var(--mono);
+  /* Upload Bar */
+  .drop {
+    border: 1px dashed rgba(0, 229, 255, 0.45); border-radius: 10px;
+    background: rgba(0, 229, 255, 0.04); padding: 14px; text-align: center;
+    cursor: pointer; margin-bottom: 10px;
   }
-  .map-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+  .drop:hover, .drop.drag { background: rgba(0, 229, 255, 0.1); }
+  .drop b { color: #fff; font-size: 12.5px; }
+  .drop div { color: var(--muted); font-size: 11px; margin-top: 2px; }
 
-  /* Upload Dropzone */
-  .dropzone {
-    border: 2px dashed rgba(0, 229, 255, 0.4); border-radius: 14px;
-    background: rgba(0, 229, 255, 0.04); padding: 24px 16px; text-align: center;
-    cursor: pointer; transition: 0.2s;
+  /* Compact Table */
+  .tw { overflow-x: auto; border: 1px solid var(--border); border-radius: 9px; }
+  table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid rgba(255,255,255,0.05); }
+  th { background: #0a0c12; color: var(--muted); font-size: 10px; text-transform: uppercase; }
+  td.m { font-family: var(--mono); }
+
+  /* Compact Terminal */
+  .term {
+    background: #06080d; border: 1px solid var(--border); border-radius: 9px;
+    padding: 8px 10px; height: 220px; overflow-y: auto;
+    font-family: var(--mono); font-size: 11px; line-height: 1.5;
   }
-  .dropzone:hover, .dropzone.drag { background: rgba(0, 229, 255, 0.1); border-color: var(--cyan); }
-  .dropzone p { font-size: 13.5px; font-weight: 700; color: #fff; }
-  .dropzone small { color: var(--muted); font-size: 12px; display: block; margin-top: 4px; }
+  .l-ok { color: #34d399; }
+  .l-warn { color: #fbbf24; }
+  .l-err { color: #fb7185; }
+  .l-info { color: #93c5fd; }
 
-  /* Table */
-  .table-wrap { overflow-x: auto; border-radius: 10px; border: 1px solid rgba(255,255,255,0.08); }
-  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-  th, td { padding: 9px 11px; text-align: left; border-bottom: 1px solid rgba(255,255,255,0.06); }
-  th { background: #050a16; color: var(--cyan); font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; }
-  td.mono { font-family: var(--mono); }
-  tr:hover td { background: rgba(0, 229, 255, 0.04); }
-
-  /* Console Box */
-  .console {
-    background: #02050c; border: 1px solid rgba(0, 229, 255, 0.22);
-    border-radius: 10px; padding: 10px 12px; height: 280px; overflow-y: auto;
-    font-family: var(--mono); font-size: 11.5px; line-height: 1.55;
+  /* Compact Modal */
+  .mbg {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.75);
+    display: none; align-items: center; justify-content: center; z-index: 40; padding: 12px;
   }
-  .log-ok { color: #34d399; }
-  .log-warn { color: #fbbf24; }
-  .log-err { color: #fb7185; }
-  .log-info { color: #93c5fd; }
-
-  /* Modal */
-  .modal-bg {
-    position: fixed; inset: 0; background: rgba(2, 6, 18, 0.8);
-    display: none; align-items: center; justify-content: center; z-index: 50; padding: 16px;
+  .mbg.open { display: flex; }
+  .mdl {
+    width: 100%; max-width: 600px; max-height: 84vh; overflow-y: auto;
+    background: var(--surface); border: 1px solid var(--border-hi);
+    border-radius: 12px; padding: 14px;
   }
-  .modal-bg.open { display: flex; }
-  .modal {
-    width: 100%; max-width: 780px; max-height: 88vh; overflow-y: auto;
-    background: #081022; border: 1px solid var(--cyan); border-radius: 16px; padding: 18px;
-    box-shadow: 0 0 40px rgba(0, 229, 255, 0.2);
-  }
-
-  /* Toast */
   #toast {
-    position: fixed; bottom: 20px; right: 20px; z-index: 99;
-    background: #0a162e; border: 1px solid var(--cyan); color: #fff;
-    padding: 11px 16px; border-radius: 10px; font-size: 13px; font-weight: 600;
-    box-shadow: 0 8px 30px rgba(0,0,0,0.5); display: none;
+    position: fixed; bottom: 14px; right: 14px; z-index: 99;
+    background: #111625; border: 1px solid var(--cyan); color: #fff;
+    padding: 8px 12px; border-radius: 8px; font-size: 12px; font-weight: 600;
+    display: none;
   }
-  .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
-  @media (max-width: 600px) {
-    .maps-grid { grid-template-columns: 1fr; }
-    .stat-row { grid-template-columns: repeat(2, 1fr); }
+  @media (max-width: 560px) {
+    .stats { grid-template-columns: repeat(2, 1fr); }
   }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <!-- TOPBAR -->
-  <div class="topbar">
+<div class="shell">
+  <!-- HEADER -->
+  <div class="hdr">
     <div class="brand">
-      <div class="logo-badge">★</div>
+      <div class="mark">★</div>
       <div>
-        <h1><span>STAR</span> NEON CLOUD CONSOLE</h1>
-        <div class="brand-sub">
-          <span><span class="live-dot"></span>Railway Live</span>
-          <span>Owner: __OWNER__</span>
-          <span>TG: __TG1__ · __TG2__</span>
-          <span>YT: __YT__</span>
-        </div>
+        <div class="b-title"><span>STAR</span> OB56 PANEL <span class="pill p-live"><span class="dot"></span> LIVE</span></div>
+        <div class="b-sub">__OWNER__ · __TG__ · __YT__</div>
       </div>
     </div>
-    <div class="top-pills">
-      <span id="proxyPill" class="pill green">PROXY: LOADING...</span>
-      <button class="btn btn-green btn-sm" onclick="startAllMaps()">▶ Start All</button>
-      <button class="btn btn-rose btn-sm" onclick="stopAllMaps()">■ Stop All</button>
+    <div class="hdr-r">
+      <button class="btn btn-g btn-xs" onclick="startAll()">▶ Start All</button>
+      <button class="btn btn-r btn-xs" onclick="stopAll()">■ Stop All</button>
     </div>
   </div>
 
-  <!-- KPI ROW -->
-  <div class="kpi-grid">
-    <div class="kpi">
-      <div class="kpi-lbl">Total Accounts</div>
-      <div class="kpi-val" id="kAcc">0</div>
-      <div class="kpi-sub" id="kAccSub">0 free · 0 busy</div>
+  <!-- 4-STAT BAR -->
+  <div class="stats">
+    <div class="st">
+      <div class="k">Accounts</div>
+      <div class="v c" id="sAcc">0</div>
+      <div class="s" id="sAccSub">0 free</div>
     </div>
-    <div class="kpi green">
-      <div class="kpi-lbl">Playing Now (Live)</div>
-      <div class="kpi-val" id="kPlaying">0</div>
-      <div class="kpi-sub" id="kConnSub">0 connecting · 0 active maps</div>
+    <div class="st">
+      <div class="k">Playing Now</div>
+      <div class="v g" id="sPlay">0</div>
+      <div class="s" id="sPlaySub">0 maps live</div>
     </div>
-    <div class="kpi rose">
-      <div class="kpi-lbl">Total Likes Sent</div>
-      <div class="kpi-val" id="kLikes">0</div>
-      <div class="kpi-sub" id="kLikesSub">Session: 0 OK · 0 Fail</div>
+    <div class="st">
+      <div class="k">Likes Sent</div>
+      <div class="v p" id="sLikes">0</div>
+      <div class="s" id="sLikesSub">Now: 0</div>
     </div>
-    <div class="kpi amber">
-      <div class="kpi-lbl">Total Joins</div>
-      <div class="kpi-val" id="kJoins">0</div>
-      <div class="kpi-sub" id="kJoinsSub">Session: 0 joins</div>
-    </div>
-    <div class="kpi">
-      <div class="kpi-lbl">Proxy Pool</div>
-      <div class="kpi-val" id="kProxies">0</div>
-      <div class="kpi-sub" id="kProxySub">1 ID = 1 Device = 1 Proxy</div>
+    <div class="st">
+      <div class="k">Total Joins</div>
+      <div class="v" id="sJoins">0</div>
+      <div class="s" id="sJoinsSub">Now: 0</div>
     </div>
   </div>
 
-  <!-- TABS -->
-  <div class="tabs">
-    <button class="tab-btn active" onclick="switchTab('maps', this)">🗺 Maps & Live Monitor</button>
-    <button class="tab-btn" onclick="switchTab('accounts', this)">👤 Accounts & Upload</button>
-    <button class="tab-btn" onclick="switchTab('proxies', this)">🛡 Proxies & Guild</button>
-    <button class="tab-btn" onclick="switchTab('logs', this)">📟 Live Console</button>
+  <!-- SEGMENTED TABS -->
+  <div class="seg">
+    <button class="active" onclick="tab('maps', this)">Maps</button>
+    <button onclick="tab('accs', this)">Accounts</button>
+    <button onclick="tab('gen', this)">Generator</button>
+    <button onclick="tab('logs', this)">Console</button>
   </div>
 
   <!-- TAB 1: MAPS -->
-  <div id="pane-maps" class="pane active">
+  <div id="p-maps" class="pane active">
     <div class="card">
-      <div class="card-head">
-        <div class="card-title">➕ Add New Map (Multi-Map Supported)</div>
-        <span style="font-size:12px;color:var(--muted)">6-char BR, 36-char ID, ya #FREEFIRE...</span>
+      <div class="ch">
+        <div class="ct">Add Map <small>Craftland #FREEFIRE... or 6-char BR</small></div>
       </div>
-      <div class="form-grid">
-        <div class="field">
-          <label>Map Name / Label</label>
-          <input id="mLabel" placeholder="e.g. Map 1 / Glory Room" />
+      <div class="row">
+        <div class="f"><label>Name</label><input id="mLbl" placeholder="Map 1" /></div>
+        <div class="f" style="grid-column: span 2;"><label>Map Code *</label><input id="mCode" class="m" placeholder="#FREEFIRE..." /></div>
+        <div class="f"><label>Region</label>
+          <select id="mReg">
+            <option value="IND">IND</option><option value="BD">BD</option><option value="BR">BR</option>
+            <option value="US">US</option><option value="SAC">SAC</option><option value="SG">SG</option>
+            <option value="ID">ID</option><option value="TH">TH</option><option value="VN">VN</option>
+            <option value="ME">ME</option><option value="PK">PK</option>
+          </select>
         </div>
-        <div class="field" style="grid-column: span 2;">
-          <label>Map Code *</label>
-          <input id="mCode" class="mono" placeholder="#FREEFIRE..." />
-        </div>
-        <div class="field">
-          <label>Bots (0 = All Free)</label>
-          <input id="mBots" type="number" min="0" value="0" />
-        </div>
-        <div class="field">
-          <label>Map Time (sec)</label>
-          <input id="mTime" type="number" min="10" value="150" />
-        </div>
-        <div class="field">
-          <label>Delay (sec)</label>
-          <input id="mDelay" type="number" min="0" value="5" />
-        </div>
-        <div class="field">
-          <label>Rounds</label>
-          <input id="mRounds" type="number" min="1" value="9999" />
-        </div>
+        <div class="f"><label>Bots (0=All)</label><input id="mBots" type="number" min="0" value="0" /></div>
+        <div class="f"><label>Time (s)</label><input id="mTime" type="number" min="10" value="150" /></div>
+        <div class="f"><label>Delay (s)</label><input id="mDel" type="number" min="0" value="2" /></div>
+        <div class="f"><label>Rounds</label><input id="mRnd" type="number" min="1" value="9999" /></div>
       </div>
-      <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-        <button class="btn btn-primary" onclick="addMap(false)">➕ Add Map</button>
-        <button class="btn btn-green" onclick="addMap(true)">⚡ Add & Start Now</button>
+      <div style="margin-top:9px;display:flex;gap:6px;flex-wrap:wrap;">
+        <button class="btn btn-c" onclick="addMap(false)">+ Add Map</button>
+        <button class="btn btn-g" onclick="addMap(true)">⚡ Add & Start</button>
       </div>
     </div>
-
-    <div id="mapsGrid" class="maps-grid"></div>
+    <div id="mapList" class="map-list"></div>
   </div>
 
   <!-- TAB 2: ACCOUNTS -->
-  <div id="pane-accounts" class="pane">
-    <div class="two-col">
-      <!-- Upload Card -->
-      <div class="card">
-        <div class="card-head">
-          <div class="card-title">📤 Upload Accounts (Zero-Duplicate Merge)</div>
-          <a class="btn btn-ghost btn-sm" href="/api/accounts/download">⬇ Download JSON</a>
-        </div>
-        <div id="dropzone" class="dropzone" onclick="document.getElementById('fileInput').click()">
-          <input id="fileInput" type="file" accept=".json,.txt" multiple style="display:none" onchange="uploadFiles(this.files)" />
-          <p>📁 Click ya Drag & Drop .JSON / .TXT file yahan</p>
-          <small>Duplicate UIDs automatically skip honge · Purane accounts safe rahenge</small>
-        </div>
-        <div class="field" style="margin-top:12px;">
-          <label>Ya Direct Paste Karein (uid:password per line ya JSON)</label>
-          <textarea id="pasteBox" class="mono" rows="4" placeholder="123456789:PASS123&#10;987654321:PASS456"></textarea>
-        </div>
-        <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn btn-primary" onclick="pasteAccounts()">➕ Add / Merge Accounts</button>
-          <button class="btn btn-rose btn-sm" onclick="clearAllAccounts()">🗑 Delete All Accounts</button>
+  <div id="p-accs" class="pane">
+    <div class="card">
+      <div class="ch">
+        <div class="ct">Upload / Add Accounts <small>Zero-duplicate auto-merge</small></div>
+        <div style="display:flex;gap:6px;">
+          <a class="btn btn-xs" href="/api/accounts/download">⬇ JSON</a>
+          <button class="btn btn-r btn-xs" onclick="clearAccs()">Clear All</button>
         </div>
       </div>
-
-      <!-- Guest Generator Card -->
-      <div class="card">
-        <div class="card-head">
-          <div class="card-title">⚡ Auto Guest Account Generator</div>
-          <span id="genBadge" class="badge badge-idle">IDLE</span>
-        </div>
-        <div class="form-grid">
-          <div class="field">
-            <label>Region</label>
-            <select id="genRegion">
-              <option value="IND">IND</option>
-              <option value="BD">BD</option>
-              <option value="BR">BR</option>
-              <option value="USA">USA</option>
-              <option value="SG">SG</option>
-              <option value="ID">ID</option>
-              <option value="TH">TH</option>
-              <option value="VN">VN</option>
-              <option value="ME">ME</option>
-              <option value="PK">PK</option>
-              <option value="EUROPE">EUROPE</option>
-              <option value="SAC">SAC</option>
-            </select>
-          </div>
-          <div class="field">
-            <label>Count</label>
-            <input id="genCount" type="number" min="1" max="500" value="10" />
-          </div>
-          <div class="field">
-            <label>Name Prefix</label>
-            <input id="genPrefix" value="STAR" />
-          </div>
-        </div>
-        <div style="margin-top:10px;display:flex;gap:8px;">
-          <button class="btn btn-green" onclick="startGen()">▶ Generate Guests</button>
-          <button class="btn btn-rose" onclick="stopGen()">■ Stop</button>
-        </div>
-        <div id="genConsole" class="console" style="height:145px;margin-top:10px;"></div>
+      <div id="drop" class="drop" onclick="document.getElementById('fIn').click()">
+        <input id="fIn" type="file" accept=".json,.txt" multiple style="display:none" onchange="uploadFiles(this.files)" />
+        <b>Click or Drop .JSON / .TXT file</b>
+        <div>Duplicate UIDs skip honge · Naye accounts append honge</div>
+      </div>
+      <div class="f">
+        <label>Quick Paste (uid:password per line or JSON)</label>
+        <textarea id="pasteIn" class="m" rows="3" placeholder="123456789:PASS123"></textarea>
+      </div>
+      <div style="margin-top:8px;">
+        <button class="btn btn-c" onclick="pasteAccs()">+ Merge Accounts</button>
       </div>
     </div>
 
-    <!-- Accounts Table -->
     <div class="card">
-      <div class="card-head">
-        <div class="card-title">📋 Saved Accounts (<span id="accCountHdr">0</span>)</div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-          <input id="accSearch" placeholder="Search UID / Nick / Region..." style="background:#050a16;border:1px solid rgba(59,130,246,0.35);color:#fff;padding:7px 10px;border-radius:8px;font-size:12.5px;" oninput="loadAccountsTable(1)" />
-          <button class="btn btn-ghost btn-sm" onclick="loadAccountsTable()">↻ Refresh</button>
+      <div class="ch">
+        <div class="ct">Saved Accounts (<span id="accHdr">0</span>)</div>
+        <div style="display:flex;gap:6px;">
+          <input id="accQ" placeholder="Search UID / Nick..." style="background:#0a0c12;border:1px solid var(--border);color:#fff;padding:4px 8px;border-radius:6px;font-size:11.5px;width:155px;" oninput="loadAccs(1)" />
+          <button class="btn btn-xs" onclick="loadAccs()">↻</button>
         </div>
       </div>
-      <div class="table-wrap">
+      <div class="tw">
         <table>
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>UID (Click Copy)</th>
-              <th>Nickname</th>
-              <th>Region</th>
-              <th>Account ID</th>
-              <th>Added</th>
-              <th>Action</th>
-            </tr>
-          </thead>
-          <tbody id="accTbody"></tbody>
+          <thead><tr><th>#</th><th>UID</th><th>Nick</th><th>Reg</th><th></th></tr></thead>
+          <tbody id="accBody"></tbody>
         </table>
       </div>
-      <div id="accPager" style="margin-top:10px;display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted);"></div>
+      <div id="accPg" style="margin-top:8px;display:flex;gap:6px;align-items:center;font-size:11px;color:var(--muted);"></div>
     </div>
   </div>
 
-  <!-- TAB 3: PROXIES & GUILD -->
-  <div id="pane-proxies" class="pane">
-    <div class="two-col">
-      <div class="card">
-        <div class="card-head">
-          <div class="card-title">🛡 Proxy Engine (1 ID = 1 Device = 1 Proxy)</div>
-          <span id="proxyStatusBadge" class="badge badge-live">ON</span>
-        </div>
-        <div class="field">
-          <label>GitHub Raw Proxy List URL</label>
-          <input id="proxyUrlInput" class="mono" />
-        </div>
-        <div class="stat-row" style="margin-top:12px;">
-          <div class="mini-stat"><div class="v cyan" id="pTotal">0</div><div class="k">Total</div></div>
-          <div class="mini-stat"><div class="v green" id="pUsable">0</div><div class="k">Usable</div></div>
-          <div class="mini-stat"><div class="v amber" id="pActive">0</div><div class="k">In Use</div></div>
-          <div class="mini-stat"><div class="v pink" id="pBad">0</div><div class="k">Cooldown</div></div>
-        </div>
-        <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn btn-primary" onclick="refreshProxies()">↻ Download & Save proxies.json</button>
-          <button id="proxyToggleBtn" class="btn btn-ghost" onclick="toggleProxies()">Toggle Proxy</button>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <div class="card-title">⚔ Bulk Guild / Clan Join</div>
-          <span id="guildBadge" class="badge badge-idle">IDLE</span>
-        </div>
-        <div class="field">
-          <label>Guild / Clan ID</label>
-          <input id="clanIdInput" class="mono" placeholder="e.g. 3012345678" />
-        </div>
-        <div style="margin-top:10px;display:flex;gap:10px;align-items:center;">
-          <button class="btn btn-primary" onclick="startGuildJoin()">🚀 Send Join Requests</button>
-          <span id="guildStats" style="font-size:12px;color:var(--muted);font-family:var(--mono);"></span>
-        </div>
-        <div id="guildConsole" class="console" style="height:175px;margin-top:10px;"></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- TAB 4: GLOBAL CONSOLE -->
-  <div id="pane-logs" class="pane">
+  <!-- TAB 3: GENERATOR -->
+  <div id="p-gen" class="pane">
     <div class="card">
-      <div class="card-head">
-        <div class="card-title">📟 Global Live System Console</div>
-        <span style="font-size:12px;color:var(--muted)">Auto-updates every 2s</span>
+      <div class="ch">
+        <div class="ct">STAR OB56 Guest Generator <small>FAAH + Bio + 7-Step Equip</small></div>
+        <span id="genPill" class="pill p-idle">IDLE</span>
       </div>
-      <div id="globalConsole" class="console" style="height:440px;"></div>
+      <div class="row">
+        <div class="f"><label>Region</label>
+          <select id="gReg">
+            <option value="IND">IND</option><option value="BD">BD</option><option value="BR">BR</option>
+            <option value="USA">USA</option><option value="SG">SG</option><option value="ID">ID</option>
+            <option value="TH">TH</option><option value="VN">VN</option><option value="ME">ME</option>
+            <option value="PK">PK</option><option value="SAC">SAC</option><option value="TW">TW</option>
+          </select>
+        </div>
+        <div class="f"><label>Count</label><input id="gCnt" type="number" min="1" max="500" value="10" /></div>
+        <div class="f"><label>Prefix</label><input id="gPfx" value="STAR" /></div>
+      </div>
+      <div class="f" style="margin-top:7px;">
+        <label>In-Game Bio</label>
+        <input id="gBio" class="m" value="__BIO__" />
+      </div>
+      <div style="margin-top:9px;display:flex;gap:6px;">
+        <button class="btn btn-g" onclick="startGen()">▶ Generate</button>
+        <button class="btn btn-r" onclick="stopGen()">■ Stop</button>
+      </div>
+      <div id="genTerm" class="term" style="margin-top:9px;height:180px;"></div>
+    </div>
+  </div>
+
+  <!-- TAB 4: LOGS -->
+  <div id="p-logs" class="pane">
+    <div class="card">
+      <div class="ch">
+        <div class="ct">Live Console</div>
+        <small style="color:var(--muted);font-size:11px;">Auto-refresh 2s</small>
+      </div>
+      <div id="gTerm" class="term" style="height:340px;"></div>
     </div>
   </div>
 </div>
 
-<!-- MAP INSPECT / LOGS MODAL -->
-<div id="inspectModal" class="modal-bg" onclick="if(event.target===this) closeModal('inspectModal')">
-  <div class="modal">
-    <div class="card-head">
+<!-- INSPECT MODAL -->
+<div id="insM" class="mbg" onclick="if(event.target===this) closeM('insM')">
+  <div class="mdl">
+    <div class="ch">
       <div>
-        <div class="card-title" id="insTitle">Map Live Monitor</div>
-        <div id="insCode" style="font-family:var(--mono);font-size:11.5px;color:var(--muted);margin-top:2px;"></div>
+        <div class="ct" id="insT">Map Live</div>
+        <div id="insC" style="font-family:var(--mono);font-size:11px;color:var(--cyan);"></div>
       </div>
-      <button class="btn btn-ghost btn-sm" onclick="closeModal('inspectModal')">✕ Close</button>
+      <button class="btn btn-xs" onclick="closeM('insM')">✕</button>
     </div>
-    <div class="stat-row" id="insStats" style="margin-bottom:12px;"></div>
-    <div style="font-size:12px;font-weight:700;color:var(--cyan);margin-bottom:6px;">Active Bots (UID · Device · Proxy)</div>
-    <div class="table-wrap" style="max-height:190px;overflow-y:auto;margin-bottom:12px;">
+    <div id="insChips" class="mchips"></div>
+    <div class="tw" style="max-height:160px;overflow-y:auto;margin-bottom:9px;">
       <table>
-        <thead><tr><th>UID</th><th>Status</th><th>Round</th><th>Device</th><th>Proxy</th></tr></thead>
+        <thead><tr><th>UID</th><th>Status</th><th>R</th><th>Nick</th><th>Reg</th></tr></thead>
         <tbody id="insBots"></tbody>
       </table>
     </div>
-    <div style="font-size:12px;font-weight:700;color:var(--cyan);margin-bottom:6px;">Map Live Logs</div>
-    <div id="insLogs" class="console" style="height:200px;"></div>
+    <div id="insTerm" class="term" style="height:170px;"></div>
   </div>
 </div>
 
-<!-- EDIT MAP MODAL -->
-<div id="editModal" class="modal-bg" onclick="if(event.target===this) closeModal('editModal')">
-  <div class="modal" style="max-width:520px;">
-    <div class="card-head">
-      <div class="card-title">✏ Edit Map Config</div>
-      <button class="btn btn-ghost btn-sm" onclick="closeModal('editModal')">✕ Close</button>
-    </div>
+<!-- EDIT MODAL -->
+<div id="edM" class="mbg" onclick="if(event.target===this) closeM('edM')">
+  <div class="mdl" style="max-width:440px;">
+    <div class="ch"><div class="ct">Edit Map</div><button class="btn btn-xs" onclick="closeM('edM')">✕</button></div>
     <input type="hidden" id="eId" />
-    <div class="form-grid">
-      <div class="field" style="grid-column: span 2;"><label>Label</label><input id="eLabel" /></div>
-      <div class="field" style="grid-column: span 2;"><label>Map Code</label><input id="eCode" class="mono" /></div>
-      <div class="field"><label>Bots (0 = All Free)</label><input id="eBots" type="number" min="0" /></div>
-      <div class="field"><label>Map Time (sec)</label><input id="eTime" type="number" min="10" /></div>
-      <div class="field"><label>Delay (sec)</label><input id="eDelay" type="number" min="0" /></div>
-      <div class="field"><label>Rounds</label><input id="eRounds" type="number" min="1" /></div>
+    <div class="row">
+      <div class="f" style="grid-column:span 2;"><label>Name</label><input id="eLbl" /></div>
+      <div class="f" style="grid-column:span 2;"><label>Map Code</label><input id="eCode" class="m" /></div>
+      <div class="f"><label>Region</label><input id="eReg" /></div>
+      <div class="f"><label>Bots (0=All)</label><input id="eBots" type="number" min="0" /></div>
+      <div class="f"><label>Time (s)</label><input id="eTime" type="number" min="10" /></div>
+      <div class="f"><label>Delay (s)</label><input id="eDel" type="number" min="0" /></div>
+      <div class="f"><label>Rounds</label><input id="eRnd" type="number" min="1" /></div>
     </div>
-    <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px;">
-      <button class="btn btn-ghost" onclick="closeModal('editModal')">Cancel</button>
-      <button class="btn btn-primary" onclick="saveEditMap()">💾 Save Changes</button>
+    <div style="margin-top:10px;display:flex;justify-content:flex-end;gap:6px;">
+      <button class="btn" onclick="closeM('edM')">Cancel</button>
+      <button class="btn btn-c" onclick="saveEdit()">Save</button>
     </div>
   </div>
 </div>
@@ -1559,451 +1218,243 @@ HTML_UI = """<!DOCTYPE html>
 <div id="toast"></div>
 
 <script>
-let LAST_STATE = null;
-let INSPECT_MAP_ID = null;
-let ACC_PAGE = 1;
-let PROXY_URL_INIT = false;
+let ST = null, INS_ID = null, PAGE = 1;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-function toast(msg, isErr=false) {
-  const el = document.getElementById('toast');
-  el.textContent = msg;
-  el.style.borderColor = isErr ? '#f43f5e' : '#00e5ff';
-  el.style.display = 'block';
-  clearTimeout(window._tTmr);
-  window._tTmr = setTimeout(() => el.style.display = 'none', 3200);
+function toast(msg, err=false) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.style.borderColor = err ? '#f43f5e' : '#00e5ff';
+  t.style.display = 'block';
+  clearTimeout(window._tt);
+  window._tt = setTimeout(() => t.style.display = 'none', 2800);
 }
-
-function copyText(txt) {
-  navigator.clipboard?.writeText(txt).then(() => toast('Copied: ' + txt)).catch(() => toast('Copy failed', true));
+function copy(txt) {
+  navigator.clipboard?.writeText(txt).then(() => toast('Copied!')).catch(() => {});
 }
-
-function esc(s) {
-  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-}
-
-function fmtTime(sec) {
-  sec = Math.max(0, parseInt(sec || 0, 10));
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
-  const s = sec % 60;
-  return h > 0 ? `${h}h ${m}m ${s}s` : (m > 0 ? `${m}m ${s}s` : `${s}s`);
-}
-
-function switchTab(name, btn) {
+function closeM(id) { $(id).classList.remove('open'); if (id === 'insM') INS_ID = null; }
+function tab(name, btn) {
   document.querySelectorAll('.pane').forEach(p => p.classList.remove('active'));
-  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-  document.getElementById('pane-' + name).classList.add('active');
+  document.querySelectorAll('.seg button').forEach(b => b.classList.remove('active'));
+  $('p-' + name).classList.add('active');
   if (btn) btn.classList.add('active');
-  if (name === 'accounts') loadAccountsTable(ACC_PAGE);
+  if (name === 'accs') loadAccs(PAGE);
 }
-
-function closeModal(id) {
-  document.getElementById(id).classList.remove('open');
-  if (id === 'inspectModal') INSPECT_MAP_ID = null;
-}
-
 async function api(url, opts={}) {
   const r = await fetch(url, opts);
-  const d = await r.json().catch(() => ({ok:false, error:'Invalid response'}));
+  const d = await r.json().catch(() => ({ok:false, error:'Bad response'}));
   if (!r.ok || d.ok === false) throw new Error(d.error || ('HTTP ' + r.status));
   return d;
 }
 
-async function pollState() {
+async function poll() {
   try {
-    const st = await api('/api/state');
-    LAST_STATE = st;
-    renderState(st);
+    ST = await api('/api/state');
+    render(ST);
   } catch (e) {}
 }
 
-function renderState(st) {
+function render(st) {
   const t = st.totals;
-  document.getElementById('kAcc').textContent = st.accounts_total;
-  document.getElementById('kAccSub').textContent = `${st.accounts_free} free · ${t.assigned_bots} busy`;
-  document.getElementById('accCountHdr').textContent = st.accounts_total;
+  $('sAcc').textContent = st.accounts_total;
+  $('sAccSub').textContent = `${st.accounts_free} free · ${t.assigned_bots} busy`;
+  $('accHdr').textContent = st.accounts_total;
 
-  document.getElementById('kPlaying').textContent = t.playing_now;
-  document.getElementById('kConnSub').textContent = `${t.connecting_now} connecting · ${t.maps_running}/${t.maps_total} maps live`;
+  $('sPlay').textContent = t.playing_now;
+  $('sPlaySub').textContent = `${t.connecting_now} queue · ${t.maps_running}/${t.maps_total} live`;
 
-  document.getElementById('kLikes').textContent = t.hist_likes_ok;
-  document.getElementById('kLikesSub').textContent = `Session: ${t.session_likes_ok} OK · ${t.session_likes_fail} Fail`;
+  $('sLikes').textContent = t.hist_likes_ok;
+  $('sLikesSub').textContent = `Now: ${t.session_likes_ok} OK`;
 
-  document.getElementById('kJoins').textContent = t.hist_joins;
-  document.getElementById('kJoinsSub').textContent = `Session: ${t.session_joins} joins`;
+  $('sJoins').textContent = t.hist_joins;
+  $('sJoinsSub').textContent = `Now: ${t.session_joins}`;
 
-  const p = st.proxy;
-  document.getElementById('kProxies').textContent = p.usable;
-  document.getElementById('kProxySub').textContent = p.enabled ? `${p.active} active · ${p.good} verified` : 'Proxy Mode OFF (Direct)';
-
-  const pill = document.getElementById('proxyPill');
-  pill.className = 'pill ' + (p.enabled ? 'green' : 'rose');
-  pill.textContent = p.enabled ? `PROXY ON · ${p.usable} LIVE` : 'PROXY OFF';
-
-  document.getElementById('pTotal').textContent = p.total;
-  document.getElementById('pUsable').textContent = p.usable;
-  document.getElementById('pActive').textContent = p.active;
-  document.getElementById('pBad').textContent = p.bad;
-  const psb = document.getElementById('proxyStatusBadge');
-  psb.className = 'badge ' + (p.enabled ? 'badge-live' : 'badge-idle');
-  psb.textContent = p.enabled ? 'ON' : 'OFF';
-  if (!PROXY_URL_INIT && p.url) {
-    document.getElementById('proxyUrlInput').value = p.url;
-    PROXY_URL_INIT = true;
-  }
-
-  // Render Maps
-  const grid = document.getElementById('mapsGrid');
+  // Maps
+  const ml = $('mapList');
   if (!st.maps.length) {
-    grid.innerHTML = '<div class="card" style="grid-column:1/-1;text-align:center;color:var(--muted);">Koi map add nahi hai — upar se apna pehla map add karein.</div>';
+    ml.innerHTML = '<div class="card" style="text-align:center;color:var(--muted);">No maps added yet.</div>';
   } else {
-    grid.innerHTML = st.maps.map(m => {
+    ml.innerHTML = st.maps.map(m => {
       const lv = m.live;
-      const isRun = m.status === 'running';
-      const isStop = m.status === 'stopping';
-      const badgeCls = isRun ? 'badge-live' : (isStop ? 'badge-stop' : 'badge-idle');
-      const badgeTxt = isRun ? '● LIVE' : (isStop ? 'STOPPING...' : 'IDLE');
-      const assignedTxt = isRun ? `${lv.playing_now}/${lv.assigned_bots}` : `0/${m.bot_limit || 'ALL'}`;
+      const run = m.status === 'running', stp = m.status === 'stopping';
+      const pCls = run ? 'p-live' : (stp ? 'p-stop' : 'p-idle');
+      const pTxt = run ? 'LIVE' : (stp ? 'STOPPING' : 'IDLE');
+      const playTxt = run ? `${lv.playing_now}/${lv.assigned_bots}` : `0/${m.bot_limit || 'ALL'}`;
       return `
-        <div class="map-card ${isRun ? 'running' : ''}">
-          <div class="map-top">
+        <div class="mitem ${run ? 'live' : ''}">
+          <div class="mhead">
             <div style="min-width:0;flex:1;">
-              <div class="map-name">${esc(m.label)}</div>
-              <div class="map-code" title="Click to copy" onclick="copyText('${esc(m.map_code)}')">${esc(m.map_code)}</div>
+              <div class="mname">${esc(m.label)} <span style="font-size:10px;color:var(--muted);font-weight:600;">[${esc(m.region)}]</span></div>
+              <div class="mcode" onclick="copy('${esc(m.map_code)}')" title="Click to copy">${esc(m.map_code)}</div>
             </div>
-            <span class="badge ${badgeCls}">${badgeTxt}</span>
+            <span class="pill ${pCls}">${pTxt}</span>
           </div>
-          <div class="stat-row">
-            <div class="mini-stat"><div class="v green">${assignedTxt}</div><div class="k">Playing</div></div>
-            <div class="mini-stat"><div class="v amber">${lv.connecting_now}</div><div class="k">Login/Q</div></div>
-            <div class="mini-stat"><div class="v pink">♥ ${m.hist_likes_ok}</div><div class="k">Likes (${lv.likes_ok} now)</div></div>
-            <div class="mini-stat"><div class="v cyan">${m.hist_joins}</div><div class="k">Joins (${lv.total_joins} now)</div></div>
+          <div class="mchips">
+            <span class="chip g">Playing <b>${playTxt}</b></span>
+            <span class="chip">Queue <b>${lv.connecting_now}</b></span>
+            <span class="chip p">Likes <b>♥ ${m.hist_likes_ok}</b> (${lv.likes_ok})</span>
+            <span class="chip c">Joins <b>${m.hist_joins}</b> (${lv.total_joins})</span>
+            <span class="chip">${m.map_time}s · R ${lv.rounds_done}/${m.rounds}</span>
           </div>
-          <div class="meta-line">
-            <span>⏱ ${m.map_time}s</span>
-            <span>⏳ Delay ${m.delay_match}s</span>
-            <span>🔁 R:${lv.rounds_done}/${m.rounds}</span>
-            <span>${isRun ? '🕒 ' + fmtTime(lv.uptime_sec) : '🤖 Bots: ' + (m.bot_limit || 'All Free')}</span>
+          <div class="macts">
+            ${run || stp
+              ? `<button class="btn btn-r btn-xs" onclick="stopMap('${m.id}')">■ Stop</button>`
+              : `<button class="btn btn-g btn-xs" onclick="startMap('${m.id}')">▶ Start</button>`}
+            <button class="btn btn-xs" onclick="openIns('${m.id}')">Logs</button>
+            <button class="btn btn-xs" onclick="openEd('${m.id}')">Edit</button>
+            <button class="btn btn-r btn-xs" onclick="rmMap('${m.id}')">Remove</button>
           </div>
-          <div class="map-actions">
-            ${isRun || isStop
-              ? `<button class="btn btn-rose btn-sm" onclick="stopMap('${m.id}')">■ Stop</button>`
-              : `<button class="btn btn-green btn-sm" onclick="startMap('${m.id}')">▶ Start</button>`
-            }
-            <button class="btn btn-ghost btn-sm" onclick="openInspect('${m.id}')">📊 Live Bots & Logs</button>
-            <button class="btn btn-ghost btn-sm" onclick="openEdit('${m.id}')">✏ Edit</button>
-            <button class="btn btn-rose btn-sm" onclick="removeMap('${m.id}')">🗑 Remove</button>
-          </div>
-        </div>
-      `;
+        </div>`;
     }).join('');
   }
 
-  // Update Inspect modal if open
-  if (INSPECT_MAP_ID) {
-    const fm = st.maps.find(x => x.id === INSPECT_MAP_ID);
-    if (fm) renderInspectModal(fm);
+  if (INS_ID) {
+    const fm = st.maps.find(x => x.id === INS_ID);
+    if (fm) renderIns(fm);
   }
 
-  // Generator logs
+  // Generator
   const g = st.generator;
-  const gb = document.getElementById('genBadge');
-  gb.className = 'badge ' + (g.running ? 'badge-live' : 'badge-idle');
-  gb.textContent = g.running ? `RUNNING ${g.created}/${g.target}` : 'IDLE';
-  document.getElementById('genConsole').innerHTML = g.logs.map(l =>
-    `<div class="${l.msg.includes('[OK') ? 'log-ok' : (l.msg.includes('[ERR') ? 'log-err' : 'log-info')}">[${esc(l.ts)}] ${esc(l.msg)}</div>`
-  ).join('') || '<div class="log-info">Ready to generate accounts...</div>';
-
-  // Guild logs
-  const gu = st.guild;
-  const gub = document.getElementById('guildBadge');
-  gub.className = 'badge ' + (gu.running ? 'badge-live' : 'badge-idle');
-  gub.textContent = gu.running ? `RUNNING` : 'IDLE';
-  document.getElementById('guildStats').textContent = gu.total ? `OK: ${gu.ok} · FAIL: ${gu.fail} / ${gu.total}` : '';
-  document.getElementById('guildConsole').innerHTML = gu.logs.map(l =>
-    `<div class="${l.msg.startsWith('[OK]') ? 'log-ok' : (l.msg.startsWith('[ERR]') ? 'log-err' : 'log-info')}">[${esc(l.ts)}] ${esc(l.msg)}</div>`
-  ).join('') || '<div class="log-info">Enter Clan ID to join with all loaded accounts...</div>';
+  $('genPill').className = 'pill ' + (g.running ? 'p-live' : 'p-idle');
+  $('genPill').textContent = g.running ? `GEN ${g.created}/${g.target}` : 'IDLE';
+  $('genTerm').innerHTML = g.logs.map(l =>
+    `<div class="${l.msg.includes('[OK') ? 'l-ok' : (l.msg.includes('[ERR') ? 'l-err' : 'l-info')}">[${esc(l.ts)}] ${esc(l.msg)}</div>`
+  ).join('') || '<div class="l-info">Ready · STAR OB56 Generator</div>';
 
   // Global console
-  const gc = document.getElementById('globalConsole');
-  gc.innerHTML = st.logs.map(l =>
-    `<div class="log-${esc(l.level)}">[${esc(l.ts)}] [${esc(l.level).toUpperCase()}] ${esc(l.msg)}</div>`
-  ).join('') || '<div class="log-info">System online...</div>';
+  $('gTerm').innerHTML = st.logs.map(l =>
+    `<div class="l-${esc(l.level)}">[${esc(l.ts)}] ${esc(l.msg)}</div>`
+  ).join('') || '<div class="l-info">STAR Panel Online</div>';
 }
 
-function openInspect(mapId) {
-  INSPECT_MAP_ID = mapId;
-  const fm = LAST_STATE?.maps?.find(x => x.id === mapId);
-  if (fm) renderInspectModal(fm);
-  document.getElementById('inspectModal').classList.add('open');
+function openIns(id) {
+  INS_ID = id;
+  const fm = ST?.maps?.find(x => x.id === id);
+  if (fm) renderIns(fm);
+  $('insM').classList.add('open');
 }
-
-function renderInspectModal(m) {
+function renderIns(m) {
   const lv = m.live;
-  document.getElementById('insTitle').textContent = `${m.label} · ${m.status.toUpperCase()}`;
-  document.getElementById('insCode').textContent = m.map_code;
-  document.getElementById('insStats').innerHTML = `
-    <div class="mini-stat"><div class="v green">${lv.playing_now}/${lv.assigned_bots}</div><div class="k">Playing Now</div></div>
-    <div class="mini-stat"><div class="v amber">${lv.connecting_now}</div><div class="k">Connecting</div></div>
-    <div class="mini-stat"><div class="v pink">♥ ${lv.likes_ok} / ${m.hist_likes_ok}</div><div class="k">Likes (Now/All)</div></div>
-    <div class="mini-stat"><div class="v cyan">${lv.total_joins} / ${m.hist_joins}</div><div class="k">Joins (Now/All)</div></div>
-  `;
-  document.getElementById('insBots').innerHTML = (lv.bots && lv.bots.length)
-    ? lv.bots.map(b => `
-        <tr>
-          <td class="mono">${esc(b.uid)}</td>
-          <td><span class="badge ${b.status==='playing'?'badge-live':(b.status==='connecting'?'badge-stop':'badge-idle')}">${esc(b.status)}</span></td>
-          <td class="mono">${esc(b.round)}</td>
-          <td>${esc(b.device || '-')}</td>
-          <td class="mono">${esc(b.proxy || '-')}</td>
-        </tr>`).join('')
-    : '<tr><td colspan="5" style="text-align:center;color:var(--muted);">No active bots on this map right now</td></tr>';
-  const lg = document.getElementById('insLogs');
-  lg.innerHTML = (lv.logs && lv.logs.length)
-    ? lv.logs.map(l => `<div class="log-${esc(l.level)}">[${esc(l.ts)}] ${esc(l.msg)}</div>`).join('')
-    : '<div class="log-info">No logs yet — Start this map to view live activity.</div>';
-  lg.scrollTop = lg.scrollHeight;
+  $('insT').textContent = `${m.label} (${m.status.toUpperCase()})`;
+  $('insC').textContent = m.map_code;
+  $('insChips').innerHTML = `
+    <span class="chip g">Playing <b>${lv.playing_now}/${lv.assigned_bots}</b></span>
+    <span class="chip">Queue <b>${lv.connecting_now}</b></span>
+    <span class="chip p">Likes <b>♥ ${lv.likes_ok} / ${m.hist_likes_ok}</b></span>
+    <span class="chip c">Joins <b>${lv.total_joins} / ${m.hist_joins}</b></span>`;
+  $('insBots').innerHTML = lv.bots?.length
+    ? lv.bots.map(b => `<tr><td class="m">${esc(b.uid)}</td><td><span class="pill ${b.status==='playing'?'p-live':(b.status==='connecting'?'p-stop':'p-idle')}">${esc(b.status)}</span></td><td class="m">${esc(b.round)}</td><td>${esc(b.nick||'-')}</td><td>${esc(b.region||'-')}</td></tr>`).join('')
+    : '<tr><td colspan="5" style="text-align:center;color:var(--muted);">No active bots</td></tr>';
+  const t = $('insTerm');
+  t.innerHTML = lv.logs?.length
+    ? lv.logs.map(l => `<div class="l-${esc(l.level)}">[${esc(l.ts)}] ${esc(l.msg)}</div>`).join('')
+    : '<div class="l-info">Start map to see live logs...</div>';
+  t.scrollTop = t.scrollHeight;
 }
 
-function openEdit(mapId) {
-  const m = LAST_STATE?.maps?.find(x => x.id === mapId);
+function openEd(id) {
+  const m = ST?.maps?.find(x => x.id === id);
   if (!m) return;
-  document.getElementById('eId').value = m.id;
-  document.getElementById('eLabel').value = m.label;
-  document.getElementById('eCode').value = m.map_code;
-  document.getElementById('eBots').value = m.bot_limit;
-  document.getElementById('eTime').value = m.map_time;
-  document.getElementById('eDelay').value = m.delay_match;
-  document.getElementById('eRounds').value = m.rounds;
-  document.getElementById('editModal').classList.add('open');
+  $('eId').value = m.id; $('eLbl').value = m.label; $('eCode').value = m.map_code;
+  $('eReg').value = m.region; $('eBots').value = m.bot_limit;
+  $('eTime').value = m.map_time; $('eDel').value = m.delay_match; $('eRnd').value = m.rounds;
+  $('edM').classList.add('open');
 }
-
-async function saveEditMap() {
-  const id = document.getElementById('eId').value;
+async function saveEdit() {
   try {
-    await api(`/api/maps/${id}/update`, {
+    await api(`/api/maps/${$('eId').value}/update`, {
       method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({
-        label: document.getElementById('eLabel').value,
-        map_code: document.getElementById('eCode').value,
-        bot_limit: parseInt(document.getElementById('eBots').value || 0, 10),
-        map_time: parseFloat(document.getElementById('eTime').value || 150),
-        delay_match: parseFloat(document.getElementById('eDelay').value || 5),
-        rounds: parseInt(document.getElementById('eRounds').value || 9999, 10),
+        label: $('eLbl').value, map_code: $('eCode').value, region: $('eReg').value,
+        bot_limit: +$('eBots').value || 0, map_time: +$('eTime').value || 150,
+        delay_match: +$('eDel').value || 0, rounds: +$('eRnd').value || 9999
       })
     });
-    closeModal('editModal');
-    toast('Map updated!');
-    pollState();
+    closeM('edM'); toast('Updated!'); poll();
   } catch (e) { toast(e.message, true); }
 }
 
 async function addMap(autoStart) {
-  const payload = {
-    label: document.getElementById('mLabel').value.trim(),
-    map_code: document.getElementById('mCode').value.trim(),
-    bot_limit: parseInt(document.getElementById('mBots').value || 0, 10),
-    map_time: parseFloat(document.getElementById('mTime').value || 150),
-    delay_match: parseFloat(document.getElementById('mDelay').value || 5),
-    rounds: parseInt(document.getElementById('mRounds').value || 9999, 10),
-    auto_start: autoStart,
-  };
   try {
-    const res = await api('/api/maps/add', {
-      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload)
+    const r = await api('/api/maps/add', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({
+        label: $('mLbl').value.trim(), map_code: $('mCode').value.trim(),
+        region: $('mReg').value, bot_limit: +$('mBots').value || 0,
+        map_time: +$('mTime').value || 150, delay_match: +$('mDel').value || 0,
+        rounds: +$('mRnd').value || 9999, auto_start: autoStart
+      })
     });
-    document.getElementById('mLabel').value = '';
-    document.getElementById('mCode').value = '';
-    toast(res.warning ? ('Added (warn: ' + res.warning + ')') : (autoStart ? 'Map added & started!' : 'Map added!'));
-    pollState();
+    $('mLbl').value = ''; $('mCode').value = '';
+    toast(r.warning ? ('Added: ' + r.warning) : (autoStart ? 'Added & Started!' : 'Map Added!'));
+    poll();
   } catch (e) { toast(e.message, true); }
 }
-
-async function startMap(id) {
-  try {
-    const res = await api(`/api/maps/${id}/start`, {method:'POST'});
-    toast(`Started with ${res.assigned_bots} bot(s)!`);
-    pollState();
-  } catch (e) { toast(e.message, true); }
-}
-
-async function stopMap(id) {
-  try {
-    await api(`/api/maps/${id}/stop`, {method:'POST'});
-    toast('Stopping map...');
-    pollState();
-  } catch (e) { toast(e.message, true); }
-}
-
-async function removeMap(id) {
-  if (!confirm('Is map ko remove karein? (Agar chal raha hoga to auto-stop ho jayega)')) return;
-  try {
-    await api(`/api/maps/${id}/remove`, {method:'POST'});
-    toast('Map removed');
-    pollState();
-  } catch (e) { toast(e.message, true); }
-}
-
-async function startAllMaps() {
-  try {
-    const r = await api('/api/maps/start-all', {method:'POST'});
-    toast(`Started ${r.started} map(s)`);
-    pollState();
-  } catch (e) { toast(e.message, true); }
-}
-
-async function stopAllMaps() {
-  try {
-    const r = await api('/api/maps/stop-all', {method:'POST'});
-    toast(`Stopping ${r.stopped} map(s)`);
-    pollState();
-  } catch (e) { toast(e.message, true); }
-}
+async function startMap(id) { try { const r = await api(`/api/maps/${id}/start`, {method:'POST'}); toast(`Started (${r.assigned_bots} bots)`); poll(); } catch (e) { toast(e.message, true); } }
+async function stopMap(id) { try { await api(`/api/maps/${id}/stop`, {method:'POST'}); toast('Stopping...'); poll(); } catch (e) { toast(e.message, true); } }
+async function rmMap(id) { if (!confirm('Remove this map?')) return; try { await api(`/api/maps/${id}/remove`, {method:'POST'}); toast('Removed'); poll(); } catch (e) { toast(e.message, true); } }
+async function startAll() { try { const r = await api('/api/maps/start-all', {method:'POST'}); toast(`Started ${r.started} map(s)`); poll(); } catch (e) { toast(e.message, true); } }
+async function stopAll() { try { const r = await api('/api/maps/stop-all', {method:'POST'}); toast(`Stopping ${r.stopped} map(s)`); poll(); } catch (e) { toast(e.message, true); } }
 
 async function uploadFiles(files) {
-  if (!files || !files.length) return;
+  if (!files?.length) return;
   const fd = new FormData();
   for (const f of files) fd.append('file', f);
   try {
-    const res = await api('/api/accounts/upload', {method:'POST', body: fd});
-    toast(`+${res.added} added · ${res.duplicates} duplicates skipped · Total: ${res.total}`);
-    document.getElementById('fileInput').value = '';
-    loadAccountsTable(1);
-    pollState();
+    const r = await api('/api/accounts/upload', {method:'POST', body: fd});
+    toast(`+${r.added} added · ${r.duplicates} dupes skipped · Total ${r.total}`);
+    $('fIn').value = ''; loadAccs(1); poll();
   } catch (e) { toast(e.message, true); }
 }
-
-async function pasteAccounts() {
-  const text = document.getElementById('pasteBox').value.trim();
-  if (!text) return toast('Pehle accounts paste karo', true);
+async function pasteAccs() {
+  const text = $('pasteIn').value.trim();
+  if (!text) return toast('Paste accounts first', true);
   try {
-    const res = await api('/api/accounts/paste', {
-      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({text})
-    });
-    document.getElementById('pasteBox').value = '';
-    toast(`+${res.added} added · ${res.duplicates} duplicates skipped · Total: ${res.total}`);
-    loadAccountsTable(1);
-    pollState();
+    const r = await api('/api/accounts/paste', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({text})});
+    $('pasteIn').value = '';
+    toast(`+${r.added} added · ${r.duplicates} dupes skipped · Total ${r.total}`);
+    loadAccs(1); poll();
   } catch (e) { toast(e.message, true); }
 }
-
-async function loadAccountsTable(page) {
-  if (page) ACC_PAGE = page;
-  const q = encodeURIComponent(document.getElementById('accSearch').value || '');
+async function loadAccs(pg) {
+  if (pg) PAGE = pg;
   try {
-    const res = await api(`/api/accounts?page=${ACC_PAGE}&per=50&q=${q}`);
-    const tb = document.getElementById('accTbody');
-    if (!res.accounts.length) {
-      tb.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--muted);">No accounts found</td></tr>';
-    } else {
-      tb.innerHTML = res.accounts.map((a, idx) => `
-        <tr>
-          <td class="mono">${(res.page - 1) * 50 + idx + 1}</td>
-          <td class="mono" style="color:var(--cyan);cursor:pointer;" onclick="copyText('${esc(a.uid)}')">${esc(a.uid)}</td>
-          <td>${esc(a.nickname)}</td>
-          <td><span class="badge badge-idle">${esc(a.region)}</span></td>
-          <td class="mono">${esc(a.account_id)}</td>
-          <td class="mono" style="color:var(--muted);">${esc(a.created_at)}</td>
-          <td><button class="btn btn-rose btn-sm" onclick="delOneAcc('${esc(a.uid)}')">Delete</button></td>
-        </tr>`).join('');
-    }
-    const pg = document.getElementById('accPager');
-    pg.innerHTML = `
-      <button class="btn btn-ghost btn-sm" ${res.page<=1?'disabled':''} onclick="loadAccountsTable(${res.page-1})">◀ Prev</button>
-      <span>Page ${res.page} / ${res.pages} (${res.filtered} shown · ${res.total} total)</span>
-      <button class="btn btn-ghost btn-sm" ${res.page>=res.pages?'disabled':''} onclick="loadAccountsTable(${res.page+1})">Next ▶</button>
-    `;
+    const r = await api(`/api/accounts?page=${PAGE}&per=30&q=${encodeURIComponent($('accQ').value||'')}`);
+    $('accBody').innerHTML = r.accounts.length
+      ? r.accounts.map((a, i) => `<tr><td class="m">${(r.page-1)*30+i+1}</td><td class="m" style="color:var(--cyan);cursor:pointer;" onclick="copy('${esc(a.uid)}')">${esc(a.uid)}</td><td>${esc(a.nickname)}</td><td>${esc(a.region)}</td><td><button class="btn btn-r btn-xs" onclick="delAcc('${esc(a.uid)}')">✕</button></td></tr>`).join('')
+      : '<tr><td colspan="5" style="text-align:center;color:var(--muted);">No accounts</td></tr>';
+    $('accPg').innerHTML = `
+      <button class="btn btn-xs" ${r.page<=1?'disabled':''} onclick="loadAccs(${r.page-1})">◀</button>
+      <span>${r.page}/${r.pages} (${r.filtered} shown)</span>
+      <button class="btn btn-xs" ${r.page>=r.pages?'disabled':''} onclick="loadAccs(${r.page+1})">▶</button>`;
   } catch (e) {}
 }
-
-async function delOneAcc(uid) {
-  try {
-    await api('/api/accounts/delete', {
-      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({uids:[uid]})
-    });
-    toast('Deleted UID ' + uid);
-    loadAccountsTable(ACC_PAGE);
-    pollState();
-  } catch (e) { toast(e.message, true); }
+async function delAcc(uid) {
+  try { await api('/api/accounts/delete', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({uids:[uid]})}); loadAccs(PAGE); poll(); } catch (e) { toast(e.message, true); }
 }
-
-async function clearAllAccounts() {
-  if (!confirm('SAARE accounts delete karne hain?')) return;
-  try {
-    const r = await api('/api/accounts/delete', {
-      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({all:true})
-    });
-    toast(`Deleted ${r.removed} accounts`);
-    loadAccountsTable(1);
-    pollState();
-  } catch (e) { toast(e.message, true); }
+async function clearAccs() {
+  if (!confirm('Delete ALL accounts?')) return;
+  try { const r = await api('/api/accounts/delete', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({all:true})}); toast(`Deleted ${r.removed}`); loadAccs(1); poll(); } catch (e) { toast(e.message, true); }
 }
-
 async function startGen() {
   try {
     await api('/api/accounts/generate', {
       method: 'POST', headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({
-        region: document.getElementById('genRegion').value,
-        count: parseInt(document.getElementById('genCount').value || 5, 10),
-        prefix: document.getElementById('genPrefix').value.trim() || 'STAR',
-      })
+      body: JSON.stringify({region: $('gReg').value, count: +$('gCnt').value || 5, prefix: $('gPfx').value.trim() || 'STAR', bio: $('gBio').value.trim()})
     });
-    toast('Guest generator started!');
-    pollState();
+    toast('Generator started!'); poll();
   } catch (e) { toast(e.message, true); }
 }
+async function stopGen() { await api('/api/accounts/generate/stop', {method:'POST'}); toast('Stopping generator...'); }
 
-async function stopGen() {
-  await api('/api/accounts/generate/stop', {method:'POST'});
-  toast('Generator stop signal sent');
-}
-
-async function refreshProxies() {
-  const url = document.getElementById('proxyUrlInput').value.trim();
-  toast('Downloading proxies...');
-  try {
-    const r = await api('/api/proxies/refresh', {
-      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({url})
-    });
-    toast(`Loaded ${r.count} proxies!`);
-    pollState();
-  } catch (e) { toast(e.message, true); }
-}
-
-async function toggleProxies() {
-  const next = !(LAST_STATE?.proxy?.enabled);
-  try {
-    await api('/api/proxies/toggle', {
-      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({enabled: next})
-    });
-    toast('Proxy mode ' + (next ? 'ON' : 'OFF'));
-    pollState();
-  } catch (e) { toast(e.message, true); }
-}
-
-async function startGuildJoin() {
-  const clan_id = document.getElementById('clanIdInput').value.trim();
-  try {
-    const r = await api('/api/guild/join', {
-      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({clan_id})
-    });
-    toast(`Guild join started for ${r.total} accounts!`);
-    pollState();
-  } catch (e) { toast(e.message, true); }
-}
-
-// Drag & Drop support
-const dz = document.getElementById('dropzone');
+const dz = $('drop');
 dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag'); });
 dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
-dz.addEventListener('drop', e => {
-  e.preventDefault(); dz.classList.remove('drag');
-  if (e.dataTransfer.files?.length) uploadFiles(e.dataTransfer.files);
-});
+dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('drag'); if (e.dataTransfer.files?.length) uploadFiles(e.dataTransfer.files); });
 
-pollState();
-setInterval(pollState, 2000);
+poll();
+setInterval(poll, 2000);
 </script>
 </body>
 </html>
@@ -2011,10 +1462,10 @@ setInterval(pollState, 2000);
 
 HTML_UI = (
     HTML_UI
-    .replace("__OWNER__", OWNER_NAME)
-    .replace("__TG1__", TELEGRAM_1)
-    .replace("__TG2__", TELEGRAM_2)
-    .replace("__YT__", TELEGRAM_YT)
+    .replace("__OWNER__", OWNER_HANDLE)
+    .replace("__TG__", TG_CHANNEL)
+    .replace("__YT__", YT_HANDLE)
+    .replace("__BIO__", DEFAULT_BIO)
 )
 
 
@@ -2025,5 +1476,5 @@ def index():
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
-    _glog("ok", f"STAR NEON WEB CONSOLE running on http://0.0.0.0:{port}")
+    _glog("ok", f"STAR OB56 Cloud Panel listening on http://0.0.0.0:{port}")
     app.run(host="0.0.0.0", port=port, debug=False, threaded=True)
