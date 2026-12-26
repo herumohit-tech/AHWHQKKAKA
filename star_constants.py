@@ -26,12 +26,6 @@ GETLOGIN_HOST   = _env("STAR_GETLOGIN_HOST", "clientbp.freefireind.in")
 CLIENT_VERSION  = _env("STAR_CLIENT_VERSION", "1.135.3")
 RELEASE_VERSION = _env("STAR_RELEASE_VERSION", "OB56")
 REGION          = _env("STAR_REGION", "IND")
-# Proxy settings (GitHub raw list -> auto-saved in proxies.json)
-PROXY_LIST_URL   = _env("STAR_PROXY_URL",
-                        "https://raw.githubusercontent.com/herumohit-tech/Sksiowwkw/refs/heads/main/proxi.txt")
-USE_PROXIES      = _env("STAR_USE_PROXIES", "1").lower() not in ("0", "false", "no", "off")
-PROXY_TCP_TUNNEL = _env("STAR_PROXY_TCP", "1").lower() not in ("0", "false", "no", "off")
-
 
 # TCP
 CONNECT_TIMEOUT = 15
